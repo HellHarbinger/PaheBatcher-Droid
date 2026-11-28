@@ -238,8 +238,8 @@ android {
         applicationId = "com.pahebatcher.app"
         minSdk = 32
         targetSdk = 37
-        versionCode = providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 4
-        versionName = providers.gradleProperty("appVersionName").orNull ?: "0.2.2"
+        versionCode = providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 5
+        versionName = providers.gradleProperty("appVersionName").orNull ?: "0.2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
