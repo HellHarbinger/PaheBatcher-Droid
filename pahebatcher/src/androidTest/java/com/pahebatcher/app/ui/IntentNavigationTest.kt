@@ -776,10 +776,18 @@ class IntentNavigationTest {
                     releasedBefore,
                     PlayerViewModel.releasedPlayerCount.get(),
                 )
-                assertEquals(
+                // The route landed above, but the ExoPlayer is created
+                // just-in-time when the Player composable's ViewModel initialises
+                // - an asynchronous side effect of the route delivery (this test
+                // asserts live == liveBefore BEFORE the delivery, so the +1 is
+                // created after it). A bare assertEquals raced that creation
+                // (Run B: expected:<1> but was:<0> at this line), so await the
+                // same way the first-player path above does.
+                assertTrue(
                     "one live player — no second ExoPlayer",
-                    liveBefore + 1,
-                    PlayerViewModel.livePlayerCount.get(),
+                    awaitCondition(15_000) {
+                        PlayerViewModel.livePlayerCount.get() == liveBefore + 1
+                    },
                 )
             } finally {
                 runBlocking { db.downloadSessionDao().deleteAll() }
