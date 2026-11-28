@@ -3,8 +3,11 @@ package com.pahebatcher.app.worker
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.ListenableWorker
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -50,6 +53,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileInputStream
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -101,6 +105,7 @@ class WatchlistCheckWorkerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        ensurePostingPermissionGranted()
         db = PaheDatabase.getInstance(context)
         downloadRoot = File(context.cacheDir, "watchlist-12d").apply { mkdirs() }
         client = StubScanClient(ownSession = sessionId)
@@ -310,11 +315,13 @@ class WatchlistCheckWorkerTest {
             .startWork().get(90, TimeUnit.SECONDS)
         assertTrue("the detecting run must succeed", first is ListenableWorker.Result.Success)
 
-        assertEquals(
-            "exactly one live watchlist notification after a detecting run",
-            1,
-            liveWatchlistNotifications(),
-        )
+        // Result.success and the system's view of the posted notification are
+        // observed through different paths, so read the count with this file's
+        // bounded poll instead of one synchronous readback (Run B raced it:
+        // expected:<1> but was:<0> at this line).
+        awaitUntil("exactly one live watchlist notification after a detecting run") {
+            liveWatchlistNotifications() == 1
+        }
         assertEquals(
             "the post must report the detected counts",
             "2 new episodes in 1 series",
@@ -326,11 +333,14 @@ class WatchlistCheckWorkerTest {
             .startWork().get(90, TimeUnit.SECONDS)
         assertTrue("the second detecting run must succeed", second is ListenableWorker.Result.Success)
 
-        assertEquals(
-            "the second run must replace the first, never stack beside it",
-            1,
-            liveWatchlistNotifications(),
-        )
+        // The count is already 1 here (the FIRST notification on the fixed id,
+        // replaced in place by Android), so the observable signal of the
+        // replacement is the text - poll it rather than racing the system's
+        // refresh the same way the first readback does.
+        awaitUntil("the second run must replace the first, never stack beside it") {
+            liveWatchlistNotifications() == 1 &&
+                liveWatchlistNotificationText() == "3 new episodes in 1 series"
+        }
         assertEquals(
             "the replacement must carry the NEW counts",
             "3 new episodes in 1 series",
@@ -539,6 +549,49 @@ class WatchlistCheckWorkerTest {
     }
 
     // ── Watchlist-notification observation (Phase 14, §12.2) ─────────────
+
+    /**
+     * This class asserts on the REAL system notification, which API 33+ drops
+     * silently without POST_NOTIFICATIONS. Full-suite runs inherit the grant
+     * from the early `Phase10TestSupport.grantNotificationPermission()` callers,
+     * but every `connectedDebugAndroidTest` run re-installs the package
+     * (resetting the grant) and a filtered single-class run never reaches those
+     * callers - verified 2026-11-29: a post-wipe run of this class alone timed
+     * out at 30s because the notification was never posted. Same drain-to-EOF
+     * `pm grant --user` shape as `FirstEnqueuePromptTest.
+     * ensureRealPermissionGranted` (that class runs alphabetically BEFORE this
+     * one, so this grant cannot change the baseline any `ui.*` test observes,
+     * and `Phase10TestSupport.grantNotificationPermission()` is untouched).
+     */
+    private fun ensurePostingPermissionGranted() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val selfHandle = Process.myUserHandle().toString()
+        val userId = selfHandle.substringAfter('{').substringBefore('}')
+        val command = "pm grant --user $userId " +
+            "com.pahebatcher.app android.permission.POST_NOTIFICATIONS"
+        try {
+            val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand(command)
+            // Drain to EOF so the command really finishes before returning -
+            // a failed pm command reports on stdout.
+            val output = StringBuilder()
+            FileInputStream(pfd.fileDescriptor).use { stream ->
+                val buffer = ByteArray(1024)
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read == -1) break
+                    output.append(String(buffer, 0, read))
+                }
+            }
+            pfd.close()
+            val text = output.toString().trim()
+            if (text.contains("Failure") || text.contains("Error")) {
+                throw AssertionError("$command -> $text")
+            }
+        } catch (e: Exception) {
+            throw AssertionError("shell command failed: $command", e)
+        }
+    }
 
     private fun systemNotificationManager(): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

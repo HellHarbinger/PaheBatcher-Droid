@@ -3552,6 +3552,14 @@ playback mode.**
 > updated (ASM floored at 9.11.1 and graph-verified; Snyk re-scan caveat added),
 > new entries 54.8 (Material3 1.5.0 `Slider` overload deprecation) and 54.9
 > (one-off native Scudo/libhwui abort in one of three device runs).
+>
+> **Amended 2026-11-29 (DECISIONS 171, post-upgrade hardening round):** 54.9
+> updated (Scudo did not recur across this round's runs; classification 6
+> confirmed), new entries 54.10 (network-wide Cloudflare 403 environment
+> block), 54.11 (single-row Cancel not capturable live), 54.12 (notification
+> permission grant wiped by every connectedDebugAndroidTest install),
+> 54.13 (Home "No downloads yet" guidance renders unconditionally), and
+> 54.14 (sub-48dp touch-target readings are integer-pixel rounding).
 
 ### 54.1 [REMOVED 2026-11-27, DECISIONS 168] Dependabot could not update verification checksums
 
@@ -3807,5 +3815,107 @@ playback mode.**
   re-opened only if it starts reproducing.
 - **Risk Level:** Low (one-off native system-library event; full-suite results
   confirmed by two clean runs of the same APK).
+- **Amended 2026-11-29 (DECISIONS 171):** investigated further in the
+  post-upgrade hardening round. The full tombstone was recovered and pinned:
+  `tombstone_01`, 2026-11-27 23:33:30, PID 4968, tid 4974 (`ReferenceQueueD`),
+  33 frames all AOSP (`libhwui.so RenderNode::~RenderNode` via
+  `NativeAllocationRegistry$CleanerThunk`), ZERO app frames in the backtrace.
+  Formal classification: **6 - insufficient evidence** (hypothesis 3: system
+  render-node heap corruption detected at free time in `libhwui`). It did NOT
+  recur anywhere in this round: three full instrumentation runs (A/B/C, 663
+  tests each), four verification runs of the fixed classes, and the entire
+  device/UI matrix campaign all completed with zero Scudo/SIGABRT matches.
+  Next action on recurrence: build and run an HWASan variant to catch the
+  corruption at the write site rather than at free time. No code fix applied
+  (none is evidence-backed).
+
+### 54.10 Network-wide Cloudflare 403 blocked live-backend stress evidence (2026-11-29, DECISIONS 171)
+
+- **Limitation:** from ~00:12 on 2026-11-29 `animepahe.pw` returned HTTP 403
+  (Cloudflare challenge, `__cf_chl_rt_tk` present) to EVERY client on the
+  network - device `curl` on `/` and `/api?m=search`, while `google.com`
+  returned 200 from the same device, proving it is backend-side, not device
+  connectivity. Still 403 at 01:48 (~1.5 h). Two §5 stress workflows could
+  therefore not be produced fresh: live search-result navigation feeding the
+  range-selection controls, and a fresh-download single-row Cancel capture.
+- **App behavior under the block (verified, honest):** the app detects the
+  invalid session, raises the "Refresh session" dialog, "Refresh now" attempts
+  and fails with "Refresh failed: FAILED" (no fake success), and
+  `AndroidCloudflareSession` clears stale `cf_clearance` before
+  re-establishment (`CFSession: Session establishment failed` logged).
+  Evidence: `stress/W21-session-dialog.xml`, `stress/cf-session.png`.
+- **Why not worked around:** fabricating a session or faking success is
+  forbidden; the block is transient (a rate-limit/rotation), and equivalent
+  paths are covered by recorded evidence (batch stop W15, `CancellationTest`,
+  `DownloadRepositoryTest`).
+- **Risk Level:** Low (environmental; recovers when the backend resets the
+  challenge).
+
+### 54.11 A single-row Cancel button cannot be captured live in this environment (2026-11-29, DECISIONS 171)
+
+- **Limitation:** completed downloads leave the row's Cancel affordance, and
+  in-queue/completing downloads finish in 20-35 s on this device - too fast to
+  dump the row, tap Cancel, and capture the intermediate state reliably; the
+  Cloudflare block (54.10) additionally prevented producing a fresh long
+  download to widen the window. The Downloads list is ordered
+  `ORDER BY updatedAt DESC, episodeId DESC` (`EpisodeDownloadDao.kt:643`), so
+  an active row also drifts position between dumps.
+- **Coverage instead:** batch-level Stop (`Stop batch` -> `Done: queued 0 ·
+  skipped 0 · failed 0 of 1`, evidence `stress/W15-*`) plus `CancellationTest`
+  and `DownloadRepositoryTest` (androidTest) exercise cancel/resume at the
+  repository and worker layers.
+- **Risk Level:** Low (UI affordance itself is exercised indirectly by the
+  batch-stop dialog; cancel semantics are unit/instrumentation-covered).
+
+### 54.12 Every connectedDebugAndroidTest install wipes the POST_NOTIFICATIONS grant (2026-11-29, DECISIONS 171)
+
+- **Limitation:** re-installing the app package during a test run resets runtime
+  permissions. Suites that assert on REAL system notifications therefore depend
+  on an early caller (`FirstEnqueuePromptTest` / `Phase10TestSupport.
+  grantNotificationPermission()`, whose missing `--user` on this multi-user
+  device is load-bearing and documented at `Phase10TestSupport.kt:82-115`)
+  running before them. A filtered single-class run never reaches those callers
+  and notification posts are silently dropped by API 33+. Reproduced this
+  round: a post-wipe run of `WatchlistCheckWorkerTest` alone timed out at 30 s.
+- **Mitigation applied (DECISIONS 171):** `WatchlistCheckWorkerTest.setUp` now
+  self-grants via the same drain-to-EOF `pm grant --user` shape as
+  `FirstEnqueuePromptTest.ensureRealPermissionGranted`; the shared
+  `Phase10TestSupport` contract was left untouched.
+- **Residual:** any NEW test class asserting real notifications must either
+  self-grant the same way or run after the known granters; the wipe itself is
+  platform behavior and cannot be prevented.
+- **Risk Level:** Low (mitigated for the affected class; failure mode is a loud
+  assertion timeout, never a silent pass).
+
+### 54.13 Home renders the "No downloads yet" guidance even when downloads exist (2026-11-29, DECISIONS 171)
+
+- **Limitation:** `HomeScreen.kt:192-207` shows the
+  `empty_downloads_guidance` TextButton unconditionally - observed live with 7
+  completed downloads present. Its code comment cites a SPEC "12.4" section,
+  but SPEC.md contains no such text (searched: "No downloads yet", "downloads
+  you start", "12.4", "guidance"), so the reference is stale.
+- **Why not fixed this round:** three instrumentation tests assert the exact
+  string (`AccessibilitySemanticsTest:375`, `HomeFirstUseSemanticsTest:59`,
+  `NavigationTest:202`; also asserted in `TouchTargetAndFocusTest`). Making the
+  copy conditional requires Home to observe download state (new state flow
+  through UI -> ViewModel -> repository) plus copy + test changes - a
+  feature-level change, not a narrow fix (DECISIONS 171.4).
+- **Recommended disposition:** owner/spec decision - condition the guidance on
+  the actual list, or reword it as a standing shortcut ("Open downloads").
+- **Risk Level:** Low (cosmetic; the button still navigates correctly).
+
+### 54.14 Sub-48dp touch-target readings in the device/UI matrix are integer-pixel rounding (2026-11-29, DECISIONS 171)
+
+- **Limitation:** hierarchy dumps across the matrix (411/461/360/800 dp)
+  occasionally show effective sizes of 47.4-47.8 dp for 48dp designs (e.g.
+  Play container 78x64 px at 216 dpi = 57.8x47.4 dp; 48dp -> 112 px at
+  375 dpi -> 47.8 dp; exact 144 px = 48 dp at 480 dpi). These are
+  integer-pixel rounding of dp->px conversion at non-480dpi densities, plus
+  scroll-edge-clipped rows in dumps - not real violations.
+- **Verification:** `TouchTargetAndFocusTest` (`assertMin48dp`) passed in all
+  three full instrumentation runs (A/B/C).
+- **Why documented:** so a future audit does not re-flag the raw pixel
+  readings as regressions.
+- **Risk Level:** Low (framework rounding; enforced minimums pass).
 
 [Back to Index](README.md)
