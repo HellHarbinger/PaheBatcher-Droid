@@ -343,7 +343,9 @@ private fun SessionCard(
                     text = "$percent% · ${row.completedSegments}/${row.totalSegments} segments",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    // 8dp gap between the progress bar and its status line
+                    // (design spacing scale).
+                    modifier = Modifier.padding(top = 8.dp),
                 )
             } else if (row.completedSegments > 0) {
                 Text(

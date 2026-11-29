@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,10 +21,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,8 +60,12 @@ import com.pahebatcher.app.ui.watchlist.WatchlistViewModel
 /**
  * Flat single-`NavHost` application shell (PHASE11_ARCHITECTURE_V2 §10).
  *
- * - Bottom `NavigationBar` contains EXACTLY two destinations: Home and Downloads
- *   (§10.2). Settings is pushed from the Home top app bar — never a bottom tab.
+ * - The bottom bar hides on the contextual screens (design spec §7/§8): the
+ *   player (§10.1 — also what keeps the invariant that nothing can push over
+ *   the player in v1), the pushed Settings route, and AnimeDetails while batch
+ *   selection is active. Everywhere else exactly two destinations show:
+ *   Home and Downloads (§10.2). Settings is pushed from the Home top app bar —
+ *   never a bottom tab.
  * - Tab switches use the shared [navigateToTab] rule (§10.4): saveState /
  *   restoreState / launchSingleTop, so per-tab stacks are retained and repeat
  *   taps never duplicate destinations.
@@ -208,14 +217,57 @@ fun AppNavHost(
         }
     }
 
+    // OLED hairline above the bottom bar (design spec §7 divider #292934).
+    val navDividerColor = MaterialTheme.colorScheme.outlineVariant
+    // Active: violet icon/label with a muted violet indicator; inactive uses
+    // the secondary text token #A1A1B0.
+    val navItemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+    )
+
+    // Design spec §7/§8 — no bottom nav on contextual screens: the details
+    // entry writes this flag from its own collected batch-mode state, and the
+    // bar below reads it ONLY under the AnimeDetailsRoute check, so a stale
+    // value after leaving the route can never hide the bar elsewhere.
+    var detailsBatchMode by remember { mutableStateOf(false) }
+
     Scaffold(
         modifier = modifier,
-        // §10.1: the bottom bar exists on every route EXCEPT the player —
-        // hidden while a player entry is top (also what keeps the invariant
-        // that nothing can push over the player in v1).
+        // Contextual screens hide the bottom bar (design spec §7/§8): the
+        // player (§10.1 — also what keeps the invariant that nothing can push
+        // over the player in v1), the pushed Settings route, and details while
+        // batch selection is active. Everywhere else it is exactly Home +
+        // Downloads, 80dp (§10.2).
         bottomBar = {
-            if (backStackEntry?.destination?.hasRoute<PlayerRoute>() != true) {
-                NavigationBar {
+            val currentDestination = backStackEntry?.destination
+            val onContextualScreen =
+                currentDestination?.hasRoute<PlayerRoute>() == true ||
+                    currentDestination?.hasRoute<SettingsRoute>() == true ||
+                    (currentDestination?.hasRoute<AnimeDetailsRoute>() == true &&
+                        detailsBatchMode)
+            if (!onContextualScreen) {
+                // OLED design spec §7 / §8: exactly 80dp, two items (Home +
+                // Downloads), surface #09090F with a 1dp #292934 hairline on top,
+                // active item violet #A78BFA, inactive #A1A1B0. Items keep M3's
+                // 64dp+ interactive height (≥48dp touch target requirement).
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.drawBehind {
+                        // 1dp hairline divider across the top edge only.
+                        val stroke = 1.dp.toPx()
+                        drawLine(
+                            color = navDividerColor,
+                            start = Offset(0f, stroke / 2f),
+                            end = Offset(size.width, stroke / 2f),
+                            strokeWidth = stroke,
+                        )
+                    },
+                ) {
                     NavigationBarItem(
                         selected = backStackEntry?.destination?.hasRoute<HomeRoute>() == true,
                         onClick = {
@@ -224,6 +276,7 @@ fun AppNavHost(
                         },
                         icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                         label = { Text("Home") },
+                        colors = navItemColors,
                     )
                     NavigationBarItem(
                         selected = backStackEntry?.destination?.hasRoute<DownloadsRoute>() == true,
@@ -238,6 +291,7 @@ fun AppNavHost(
                             )
                         },
                         label = { Text("Downloads") },
+                        colors = navItemColors,
                     )
                 }
             }
@@ -294,6 +348,9 @@ fun AppNavHost(
                 val viewModel: AnimeDetailsViewModel = viewModel(factory = viewModelFactory)
                 LaunchedEffect(route.session) { viewModel.load(route.session) }
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                // Design spec §7/§8: batch selection is a contextual mode —
+                // while it is active the shell hides the bottom bar.
+                LaunchedEffect(uiState.batchMode) { detailsBatchMode = uiState.batchMode }
                 AnimeDetailsScreen(
                     uiState = uiState,
                     onBack = { navController.popBackStack() },

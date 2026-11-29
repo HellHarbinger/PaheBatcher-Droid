@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +40,7 @@ import com.pahebatcher.app.data.local.entity.WatchlistEntity
 import com.pahebatcher.app.domain.watchlist.WatchlistCheckResult
 import com.pahebatcher.app.domain.watchlist.WatchlistCheckStatus
 import com.pahebatcher.app.ui.common.OfflineBanner
+import com.pahebatcher.app.ui.theme.semantic
 
 /**
  * The watchlist list screen (minimal Phase 13 prerequisite surface).
@@ -236,6 +238,9 @@ private fun WatchlistRow(
                     modifier = Modifier.weight(1f),
                 )
                 if (running) {
+                    // 8dp gap between the title and its status indicator
+                    // (design spacing scale — icon-to-text rhythm).
+                    Spacer(modifier = Modifier.width(8.dp))
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                 }
             }
@@ -258,7 +263,13 @@ private fun WatchlistRow(
                 Text(
                     text = describeResult(value),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    // Status line: the semantic success token (status-only by
+                    // Color.kt §2.3), failures keep the error token.
+                    color = if (failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.semantic.success
+                    },
                     modifier = Modifier.padding(top = 4.dp).testTag("watchlist_row_result"),
                 )
             }
@@ -340,8 +351,13 @@ private fun RelinkDialog(
                     state.candidates.forEachIndexed { index, candidate ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
+                            // 48dp floor: a candidate without metadata (no
+                            // type/year/eps/score) would otherwise compose
+                            // below the minimum touch target (§21.5); grows
+                            // only when the content is smaller.
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .selectable(
                                     selected = index == state.selectedIndex,
                                     enabled = !state.confirming,

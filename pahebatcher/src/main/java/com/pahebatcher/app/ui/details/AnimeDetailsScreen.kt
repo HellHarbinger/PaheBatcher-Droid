@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pahebatcher.app.domain.download.EnqueueOutcome
 import com.pahebatcher.app.domain.download.FailureCategory
 import com.pahebatcher.app.domain.model.AudioProbeState
@@ -459,6 +460,27 @@ fun AnimeDetailsScreen(
                     }
                 }
 
+                // Design refinement: a clear section heading over the rows
+                // (design-system section title — Space Grotesk 16/22), so the
+                // list gains hierarchy above the first episode row; it also
+                // doubles as the breathing room between the batch controls and
+                // the list (mockup: heading → rows gap).
+                item {
+                    Text(
+                        text = "Episodes",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                        ),
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = 4.dp,
+                        ),
+                    )
+                }
+
                 items(
                     // Option C (DECISIONS 143.1): ONE context row per episode
                     // number — rows for audio values outside the current context
@@ -511,6 +533,9 @@ fun AnimeDetailsScreen(
         AlertDialog(
             onDismissRequest = onStayInBatch,
             modifier = Modifier.testTag("anime_details_leave_batch_dialog"),
+            // Design system dialog styling (16dp radius, surface2 fill).
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Leave batch?") },
             text = {
                 Column {
@@ -876,13 +901,23 @@ private fun EpisodeRow(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 4.dp, top = 4.dp),
+                            // Breathing room between the row's metadata and its
+                            // action cluster (design refinement).
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp),
                     ) {
                         Text(
                             text = "Audio: " + effective.uppercase() +
                                 (if (overrideAudio != null) " · override" else ""),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            // Design refinement: an explicit per-episode override
+                            // must be tellable at a glance — it switches to the
+                            // secondary accent; the plain effective value stays
+                            // on the secondary TEXT token (contrast ≥ its role).
+                            color = if (overrideAudio != null) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             // The effective audio is the value execution will
                             // actually request — it must be visible, not implied.
                             modifier = Modifier.testTag("anime_details_episode_audio"),
@@ -1314,8 +1349,12 @@ private fun BatchPanel(
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
+                // Modest emphasis (design refinement): the selection count is
+                // the decision the user is about to confirm, so it carries the
+                // primary accent instead of reading like body copy.
                 text = "$selected of $total episode numbers selected",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 4.dp).testTag("anime_details_batch_count"),
             )
             // SPEC §22 — "a clear selection summary before downloading". The

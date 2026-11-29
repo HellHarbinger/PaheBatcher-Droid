@@ -22,6 +22,7 @@ import com.pahebatcher.app.support.isOnRoute
 import com.pahebatcher.app.ui.navigation.DownloadsRoute
 import com.pahebatcher.app.ui.navigation.HomeRoute
 import com.pahebatcher.app.ui.navigation.SettingsRoute
+import com.pahebatcher.app.ui.navigation.navigateToTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -125,7 +126,12 @@ class NavigationTest {
         awaitNode("settings_root")
         assertEquals("[Home, Settings] after pushing Settings", 2, stackSize())
 
-        composeRule.onNodeWithText("Downloads").performClick()
+        // The bottom bar is hidden on the contextual Settings route (design
+        // spec §7/§8), so the tab switch runs the SAME navigateToTab rule the
+        // bar's Downloads item uses — programmatic, without the on-screen item.
+        composeRule.runOnIdle {
+            composeRule.activity.navController!!.navigateToTab(DownloadsRoute)
+        }
         awaitNode("downloads_root")
         assertTrue(topRouteIs<DownloadsRoute>())
 

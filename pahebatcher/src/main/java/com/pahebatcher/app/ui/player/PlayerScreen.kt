@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,6 +64,7 @@ import androidx.media3.ui.compose.material3.R as Media3R
 import androidx.compose.ui.layout.ContentScale
 import com.pahebatcher.app.R
 import com.pahebatcher.app.ui.navigation.PlayerMode
+import com.pahebatcher.app.ui.theme.telemetry
 import java.util.Locale
 
 
@@ -202,8 +204,10 @@ fun PlayerScreen(
         uiState.title?.let { title ->
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                // OLED spec: the episode title rides the display face (Space
+                // Grotesk) like every other screen headline.
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -277,10 +281,12 @@ fun PlayerScreen(
                         player = player,
                         visible = visible,
                         left = {
+                            // Telemetry token: tabular Roboto Mono so the live
+                            // position readout never jitters (OLED spec §1.3).
                             Text(
                                 text = formatPlaybackTime(uiState.positionMs),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
+                                style = MaterialTheme.telemetry.medium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(end = 12.dp),
                             )
                         },
@@ -343,6 +349,14 @@ fun PlayerScreen(
                                         dragFraction = null
                                     },
                                     modifier = Modifier.fillMaxWidth(),
+                                    // OLED spec: violet active track/thumb on a
+                                    // #242431 inactive track — flat, no tint.
+                                    colors = SliderDefaults.colors(
+                                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                                        inactiveTrackColor =
+                                            MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        thumbColor = MaterialTheme.colorScheme.primary,
+                                    ),
                                 )
                             }
                         },
@@ -430,10 +444,16 @@ private fun SubtitlePanel(
         modifier = Modifier
             .width(240.dp)
             .padding(top = 4.dp),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
+        // OLED spec: flat bottom-sheet card — 12dp radius, 1dp #292934
+        // hairline, surface2 fill, no elevation (shadows/glass are out).
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant,
+        ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Column {
             Text(
@@ -470,11 +490,36 @@ private fun SubtitlePanelEntry(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    // Selected = primary-container segment with a 1dp primary hairline (OLED
+    // spec); unselected stays on the card fill. TextButton keeps its 48dp
+    // minimum interactive size, so the row is a compliant touch target either way.
     TextButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        shape = MaterialTheme.shapes.small,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                androidx.compose.ui.graphics.Color.Transparent
+            },
+            contentColor = if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        ),
+        border = if (selected) {
+            androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.primary,
+            )
+        } else {
+            null
+        },
     ) {
         Text(
             text = label,
@@ -487,6 +532,7 @@ private fun SubtitlePanelEntry(
                 imageVector = Icons.Filled.Check,
                 contentDescription = "Subtitle selected",
                 modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }

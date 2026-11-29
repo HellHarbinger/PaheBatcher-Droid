@@ -36,9 +36,10 @@ import org.junit.runner.RunWith
  *     connected test runs so no other suite observes this wipe);
  *  2. theme mode round-trips system/dark/light through real writes + flow reads;
  *  3. dynamic color round-trips on/off and stays OFF when only the mode is set;
- *  4. `window_background` is the dark first frame (#05070D) in BOTH the `values/`
- *     and `values-night/` qualifiers (the §8 dark-XML-first-frame contract — the
- *     LIGHT-persisted dark first frame is the accepted §8 v1 tradeoff);
+ *  4. `window_background` is the dark first frame (#000000, OLED design system)
+ *     in BOTH the `values/` and `values-night/` qualifiers (the §8
+ *     dark-XML-first-frame contract — the LIGHT-persisted dark first frame is
+ *     the accepted §8 v1 tradeoff);
  *  5. a launch with absent keys settles DARK, and a launch with LIGHT persisted
  *     settles to the light scheme (real MainActivity, real screen-luminance
  *     sampling of the rendered window).
@@ -120,12 +121,12 @@ class ThemePersistenceTest {
     fun windowBackgroundIsTheDarkFirstFrameInBothUiModeQualifiers() {
         assertEquals(
             "values/ window_background must be the dark first frame",
-            0xFF05070D.toInt(),
+            0xFF000000.toInt(),
             colorInUiMode(Configuration.UI_MODE_NIGHT_NO),
         )
         assertEquals(
             "values-night/ window_background must be the dark first frame",
-            0xFF05070D.toInt(),
+            0xFF000000.toInt(),
             colorInUiMode(Configuration.UI_MODE_NIGHT_YES),
         )
     }
@@ -243,7 +244,7 @@ class ThemePersistenceTest {
     }
 
     private companion object {
-        /** Dark scheme background #05070D has luma ~7; text pixels stay a minority. */
+        /** Dark scheme background #000000 has luma 0; text pixels stay a minority. */
         const val DARK_MAX_MEDIAN_LUMA = 60
 
         /** Light scheme background #F6F7FC has luma ~247. */

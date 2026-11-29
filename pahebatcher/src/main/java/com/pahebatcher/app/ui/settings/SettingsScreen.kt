@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -544,6 +545,11 @@ private fun RadioOption(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            // §21.5 touch target: the label row lays out at ~32dp on its own
+            // (24dp indicator + text + 4dp padding — `RadioButton(onClick = null)`
+            // has no interactive-size modifier), so the whole selectable row is
+            // floored at 48dp instead of leaning on the input layer's expansion.
+            .defaultMinSize(minHeight = 48.dp)
             .selectable(
                 selected = selected,
                 role = Role.RadioButton,
@@ -808,9 +814,17 @@ private fun SliderRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_row")
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            // Vertical-only here: the horizontal 16dp page margin lives on the
+            // title row and the slider so `RowDescription` (which carries its
+            // own 16dp) lands on the same margin instead of indenting to 32dp.
+            .padding(vertical = 8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text(
                 text = valueText,
@@ -829,6 +843,7 @@ private fun SliderRow(
             steps = steps,
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 16.dp)
                 .testTag(testTag),
         )
         RowDescription(description)

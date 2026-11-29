@@ -3,114 +3,177 @@ package com.pahebatcher.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /*
- * PHASE11_ARCHITECTURE_V2 §5 — complete Material 3 color role mapping (F-09).
+ * OLED Anime Editorial palette — "PaheBatcher Android — Final Jetpack Compose
+ * UI & Design System Specification" §2 (ColorScheme role mapping) and §2.3
+ * (app-specific semantic extensions).
  *
- * Every role is set explicitly in both schemes; no M3 template (blue) defaults may leak
- * into the identity (§5.1 rule 1). On-colors are validated against WCAG 2.1 contrast by
- * the §36-8 programmatic test (`ColorContrastTest`): >= 4.5:1 for normal text pairs,
- * >= 3:1 for large text / UI boundaries (icons, progress, outlines against surfaces).
- *
- * §5.4 corrected values (verified): dark outline #6672AC (4.38:1 vs surface),
- * dark inversePrimary #6250D4 (4.92:1 vs inverseSurface).
+ * - Root dark screens anchor on true OLED #000000 with the four stepped
+ *   deep-navy surfaces (#09090F → #11111A → #191923 → #242431), 1dp hairline
+ *   dividers (#292934), primary text #F5F5FA and secondary text #A1A1B0.
+ * - Five accents only: violet #A78BFA (primary), blue #579BFF (secondary),
+ *   cyan #4DE4E8 (tertiary/telemetry), lime #C6F36B (success, status only),
+ *   coral #FF647C (error). Warning is amber #FBBF24.
+ * - Every on-color pair is validated against WCAG 2.1 by ColorContrastTest:
+ *   >= 4.5:1 for normal text pairs, >= 3:1 for UI boundaries (outline vs
+ *   surfaces/containers).
  */
 
 // ---------------------------------------------------------------------------
-// Dark scheme (default) — outer-space palette (§5.2)
+// Dark scheme (OLED default) — §2.2
 // ---------------------------------------------------------------------------
 
-// Brand accent
-val DarkPrimary = Color(0xFF8B7CF6) // nebula violet
-val DarkOnPrimary = Color(0xFF150F2E) // deep space ink — 5.54:1
-val DarkPrimaryContainer = Color(0xFF2A2266) // deep indigo container
-val DarkOnPrimaryContainer = Color(0xFFE9E4FF) // pale violet — 11.19:1
+// Brand accent (primary actions, active nav, selection)
+val DarkPrimary = Color(0xFFA78BFA) // violet
+val DarkOnPrimary = Color(0xFF09090F)
+val DarkPrimaryContainer = Color(0xFF1F1933)
+val DarkOnPrimaryContainer = Color(0xFFD8CCFF)
 
-// Supporting accent
-val DarkSecondary = Color(0xFF4FD6E0) // restrained cyan
-val DarkOnSecondary = Color(0xFF04252A) // cyan-black — 9.23:1
-val DarkSecondaryContainer = Color(0xFF103840) // teal container
-val DarkOnSecondaryContainer = Color(0xFFC8F4FA) // pale cyan
+// Supporting accent (secondary actions, links, watchlist badges)
+val DarkSecondary = Color(0xFF579BFF) // electric blue
+val DarkOnSecondary = Color(0xFF09090F)
+val DarkSecondaryContainer = Color(0xFF111E33)
+val DarkOnSecondaryContainer = Color(0xFFA8CBFF)
 
-// Sparse highlight (retry/attention)
-val DarkTertiary = Color(0xFFFFB65C) // restrained amber
-val DarkOnTertiary = Color(0xFF3A2405) // brown-black
-val DarkTertiaryContainer = Color(0xFF4A3210) // amber-brown container
-val DarkOnTertiaryContainer = Color(0xFFFFE6C4) // pale amber
+// Telemetry accent (resolving/downloading telemetry, technical tags)
+val DarkTertiary = Color(0xFF4DE4E8) // cyan
+val DarkOnTertiary = Color(0xFF09090F)
+val DarkTertiaryContainer = Color(0xFF0E2429)
+val DarkOnTertiaryContainer = Color(0xFF8CF0F3)
 
-// Root background / surface
-val DarkBackground = Color(0xFF05070D) // void
-val DarkOnBackground = Color(0xFFE8ECF8) // starlight
-val DarkSurface = Color(0xFF05070D) // void
-val DarkOnSurface = Color(0xFFE8ECF8) // starlight
+// Root background / surface (true OLED black)
+val DarkBackground = Color(0xFF000000)
+val DarkOnBackground = Color(0xFFF5F5FA)
+val DarkSurface = Color(0xFF09090F)
+val DarkOnSurface = Color(0xFFF5F5FA)
 
-// Raised panel
-val DarkSurfaceVariant = Color(0xFF121A31)
-val DarkOnSurfaceVariant = Color(0xFF97A0BE) // muted starlight — 6.64:1
+// Raised panel (Surface3)
+val DarkSurfaceVariant = Color(0xFF191923)
+val DarkOnSurfaceVariant = Color(0xFFA1A1B0) // secondary text
 
-// Surface container ladder (orbital depth)
-val DarkSurfaceContainerLowest = Color(0xFF03050A)
-val DarkSurfaceContainerLow = Color(0xFF0B1020)
-val DarkSurfaceContainer = Color(0xFF0F1528)
-val DarkSurfaceContainerHigh = Color(0xFF161F3A)
-val DarkSurfaceContainerHighest = Color(0xFF1D284A)
+// Surface container ladder (stepped OLED surfaces)
+val DarkSurfaceContainerLowest = Color(0xFF000000)
+val DarkSurfaceContainerLow = Color(0xFF09090F)
+val DarkSurfaceContainer = Color(0xFF11111A)
+val DarkSurfaceContainerHigh = Color(0xFF191923)
+val DarkSurfaceContainerHighest = Color(0xFF242431)
 
-// Borders / hairlines
-val DarkOutline = Color(0xFF6672AC) // corrected §5.4 — 4.38:1 vs surface, 3.14:1 vs highest container
-val DarkOutlineVariant = Color(0xFF1A2138) // decorative hairline
+// Borders / hairlines (outline = tertiary text + focus outlines)
+val DarkOutline = Color(0xFF828294)
+val DarkOutlineVariant = Color(0xFF292934) // 1dp hairline dividers
 
 // Inverse (snackbar)
 val DarkInverseSurface = Color(0xFFE8ECF8)
 val DarkInverseOnSurface = Color(0xFF0B1020)
-val DarkInversePrimary = Color(0xFF6250D4) // corrected §5.4 — 4.92:1 vs inverseSurface
+val DarkInversePrimary = Color(0xFF6250D4)
 
-// Explicit standard Material error reds — NOT brand-derived (§5.1 rule 4)
-val DarkError = Color(0xFFFF6E6E)
-val DarkOnError = Color(0xFF410000)
-val DarkErrorContainer = Color(0xFF5C1515)
-val DarkOnErrorContainer = Color(0xFFFFDAD6)
+// Error — hot coral (failures, destructive confirmations)
+val DarkError = Color(0xFFFF647C)
+val DarkOnError = Color(0xFF09090F)
+val DarkErrorContainer = Color(0xFF2B1219)
+val DarkOnErrorContainer = Color(0xFFFF94A5)
 
 // ---------------------------------------------------------------------------
-// Light scheme (moonlight) (§5.3)
+// Light scheme — §2.2
 // ---------------------------------------------------------------------------
 
-val LightPrimary = Color(0xFF5646D6) // deep violet — white text 6.47:1
+val LightPrimary = Color(0xFF674BB5)
 val LightOnPrimary = Color(0xFFFFFFFF)
-val LightPrimaryContainer = Color(0xFFE6E1FF)
-val LightOnPrimaryContainer = Color(0xFF1E1666)
+val LightPrimaryContainer = Color(0xFFE8DDFF)
+val LightOnPrimaryContainer = Color(0xFF21005E)
 
-val LightSecondary = Color(0xFF0F6E7A) // deep cyan
+val LightSecondary = Color(0xFF005DB7)
 val LightOnSecondary = Color(0xFFFFFFFF)
-val LightSecondaryContainer = Color(0xFFCCEEF3)
-val LightOnSecondaryContainer = Color(0xFF06333A)
+val LightSecondaryContainer = Color(0xFFD6E3FF)
+val LightOnSecondaryContainer = Color(0xFF001B3D)
 
-val LightTertiary = Color(0xFF8A5200) // deep amber
+val LightTertiary = Color(0xFF00696C)
 val LightOnTertiary = Color(0xFFFFFFFF)
-val LightTertiaryContainer = Color(0xFFFFE3BE)
-val LightOnTertiaryContainer = Color(0xFF2C1800)
+val LightTertiaryContainer = Color(0xFFCEF7F9)
+val LightOnTertiaryContainer = Color(0xFF002021)
 
-val LightBackground = Color(0xFFF6F7FC) // paper
-val LightOnBackground = Color(0xFF111527) // ink
-val LightSurface = Color(0xFFF6F7FC)
-val LightOnSurface = Color(0xFF111527)
+val LightBackground = Color(0xFFF8F8FC)
+val LightOnBackground = Color(0xFF181822)
+val LightSurface = Color(0xFFFFFFFF)
+val LightOnSurface = Color(0xFF181822)
 
-val LightSurfaceVariant = Color(0xFFE9ECF7)
-val LightOnSurfaceVariant = Color(0xFF464E6B) // slate
+val LightSurfaceVariant = Color(0xFFE6E6F0)
+val LightOnSurfaceVariant = Color(0xFF4A4A5A)
 
-// White -> light panel ladder (§5.3)
+// White -> light panel ladder
 val LightSurfaceContainerLowest = Color(0xFFFFFFFF)
-val LightSurfaceContainerLow = Color(0xFFF7F8FD)
-val LightSurfaceContainer = Color(0xFFF1F3FA)
-val LightSurfaceContainerHigh = Color(0xFFECEEF8)
-val LightSurfaceContainerHighest = Color(0xFFE9ECF7)
+val LightSurfaceContainerLow = Color(0xFFF8F8FC)
+val LightSurfaceContainer = Color(0xFFF1F1F7)
+val LightSurfaceContainerHigh = Color(0xFFE6E6F0)
+val LightSurfaceContainerHighest = Color(0xFFDADAE6)
 
-val LightOutline = Color(0xFF767DA0) // 3.77:1 vs surface
-val LightOutlineVariant = Color(0xFFC6CADD)
+val LightOutline = Color(0xFF6E6E80)
+val LightOutlineVariant = Color(0xFFD0D0DE)
 
-val LightInverseSurface = Color(0xFF111527)
-val LightInverseOnSurface = Color(0xFFF6F7FC)
-val LightInversePrimary = Color(0xFFB8AEFF) // 9.08:1 vs inverseSurface
+val LightInverseSurface = Color(0xFF181822)
+val LightInverseOnSurface = Color(0xFFF8F8FC)
+val LightInversePrimary = Color(0xFFB8AEFF)
 
-// Standard M3 error — not brand-derived (§5.1 rule 4)
-val LightError = Color(0xFFB3261E)
+val LightError = Color(0xFFB02945)
 val LightOnError = Color(0xFFFFFFFF)
-val LightErrorContainer = Color(0xFFF9DEDC)
-val LightOnErrorContainer = Color(0xFF410E0B)
+val LightErrorContainer = Color(0xFFFFDADC)
+val LightOnErrorContainer = Color(0xFF40000F)
+
+// ---------------------------------------------------------------------------
+// App-specific semantic extensions (§2.3 PaheSemanticColors)
+// ---------------------------------------------------------------------------
+
+/**
+ * Semantic roles that are NOT Material 3 `ColorScheme` roles. Colour is never
+ * the only signal (design system rule) — these always pair with an icon/text
+ * label at the call site.
+ *
+ * @property success status-only lime (`Completed`, `Verified`, `Granted`,
+ *   `Up to date`) — never an ordinary action colour.
+ * @property warning caution notices (`Permission needed`, SAF fallbacks).
+ * @property disabled unavailable/disabled content (unavailable audio options,
+ *   non-selectable rows).
+ */
+data class PaheSemanticColors(
+    val success: Color,
+    val onSuccess: Color,
+    val successContainer: Color,
+    val onSuccessContainer: Color,
+    val warning: Color,
+    val onWarning: Color,
+    val warningContainer: Color,
+    val onWarningContainer: Color,
+    val disabled: Color,
+    val onDisabled: Color,
+    val disabledContainer: Color,
+    val onDisabledContainer: Color,
+)
+
+internal val DarkSemanticColors = PaheSemanticColors(
+    success = Color(0xFFC6F36B),
+    onSuccess = Color(0xFF09090F),
+    successContainer = Color(0xFF162411),
+    onSuccessContainer = Color(0xFFC6F36B),
+    warning = Color(0xFFFBBF24),
+    onWarning = Color(0xFF09090F),
+    warningContainer = Color(0xFF2B2108),
+    onWarningContainer = Color(0xFFFDE68A),
+    disabled = Color(0xFF484854),
+    onDisabled = Color(0xFF828294),
+    disabledContainer = Color(0xFF09090F),
+    onDisabledContainer = Color(0xFF828294),
+)
+
+internal val LightSemanticColors = PaheSemanticColors(
+    success = Color(0xFF374E00),
+    onSuccess = Color(0xFFFFFFFF),
+    successContainer = Color(0xFFE4F7BA),
+    onSuccessContainer = Color(0xFF141F00),
+    warning = Color(0xFF92400E),
+    onWarning = Color(0xFFFFFFFF),
+    warningContainer = Color(0xFFFEF3C7),
+    onWarningContainer = Color(0xFF451A03),
+    disabled = Color(0xFF9E9EAE),
+    onDisabled = Color(0xFF6E6E80),
+    disabledContainer = Color(0xFFF1F1F7),
+    onDisabledContainer = Color(0xFF6E6E80),
+)

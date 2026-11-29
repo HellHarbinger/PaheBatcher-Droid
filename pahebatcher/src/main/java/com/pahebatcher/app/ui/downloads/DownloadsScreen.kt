@@ -1,5 +1,6 @@
 package com.pahebatcher.app.ui.downloads
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import com.pahebatcher.app.domain.util.StringUtils
 import com.pahebatcher.app.ui.mapper.DownloadRowMapper
 import com.pahebatcher.app.ui.mapper.DownloadRowUi
 import com.pahebatcher.app.ui.mapper.DownloadUserConcept
+import com.pahebatcher.app.ui.theme.telemetry
 
 /**
  * Phase 11 §16/§17: Downloads dashboard.
@@ -161,12 +163,22 @@ fun DownloadsScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "No downloads yet — downloads you start will appear here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(24.dp),
-                )
+                // Design refinement: the empty state is a centered flat card
+                // (surface2 fill + 1dp divider hairline + 12dp radius, 24dp
+                // padding) exactly as the mockup's empty card — the guidance
+                // text, its test tag and its semantics are untouched.
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Text(
+                        text = "No downloads yet — downloads you start will appear here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(24.dp),
+                    )
+                }
             }
 
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -205,6 +217,12 @@ fun DownloadsScreen(
             if (targetRow != null) {
                 AlertDialog(
                     onDismissRequest = onDismissReplacement,
+                    // Design refinement: the confirmation is a TEMPORARY modal
+                    // overlay (M3 Dialog window + scrim dims the list behind it),
+                    // styled to the design system — surface2 fill and the 16dp
+                    // dialog radius instead of the M3 default extra-large pill.
+                    shape = MaterialTheme.shapes.large,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     title = { Text("Replace file") },
                     text = {
                         Text(
@@ -328,7 +346,10 @@ private fun DownloadRowCard(
             if (metrics.isNotEmpty()) {
                 Text(
                     text = metrics.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
+                    // Design refinement: telemetry values (bytes, %, speed, ETA,
+                    // retries) ride the monospaced tabular style so a live row
+                    // never jitters or wraps awkwardly on a narrow screen.
+                    style = MaterialTheme.telemetry.small,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
