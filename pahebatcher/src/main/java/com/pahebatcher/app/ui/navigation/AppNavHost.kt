@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -219,14 +220,15 @@ fun AppNavHost(
 
     // OLED hairline above the bottom bar (design spec §7 divider #292934).
     val navDividerColor = MaterialTheme.colorScheme.outlineVariant
-    // Active: violet icon/label with a muted violet indicator; inactive uses
-    // the secondary text token #A1A1B0.
+    // Mockup parity: the active item is a primary-coloured icon+label with NO
+    // indicator pill (all root mockups `nav` — `aria-current` carries only
+    // `text-primary`); inactive uses the secondary text token #A1A1B0.
     val navItemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = MaterialTheme.colorScheme.primary,
         selectedTextColor = MaterialTheme.colorScheme.primary,
         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+        indicatorColor = Color.Transparent,
     )
 
     // Design spec §7/§8 — no bottom nav on contextual screens: the details
@@ -241,7 +243,10 @@ fun AppNavHost(
         // player (§10.1 — also what keeps the invariant that nothing can push
         // over the player in v1), the pushed Settings route, and details while
         // batch selection is active. Everywhere else it is exactly Home +
-        // Downloads, 80dp (§10.2).
+        // Downloads, 80dp (§10.2). Watchlist and Sessions KEEP the bar: the
+        // tab model (and ReplaceTargetNavigationTest's AQR-140 stack-saving
+        // contract) allows a tab switch from those pushed destinations; their
+        // mockups omitting the bar is disclosed as a mockup-only difference.
         bottomBar = {
             val currentDestination = backStackEntry?.destination
             val onContextualScreen =
@@ -416,6 +421,12 @@ fun AppNavHost(
                     // LaunchedEffect, so navigation/recomposition can never fire
                     // a probe on their own.
                     onRetryProbe = viewModel::retryAudioProbe,
+                    // Stitch overview bar: the bookmark affordance pushes the
+                    // watchlist surface (navigation only — §10.2's entry lives
+                    // on Home; this is the same destination, singleTop).
+                    onOpenWatchlist = {
+                        navController.navigate(WatchlistRoute) { launchSingleTop = true }
+                    },
                 )
             }
 
@@ -451,6 +462,17 @@ fun AppNavHost(
                     onOpenSessions = {
                         clearFocusAndHideIme()
                         navController.navigate(SessionsRoute) { launchSingleTop = true }
+                    },
+                    // Stitch top-bar gear — same Settings push as Home's gear.
+                    onOpenSettings = {
+                        clearFocusAndHideIme()
+                        navController.navigate(SettingsRoute) { launchSingleTop = true }
+                    },
+                    // Empty-state `Search anime` → the Home tab (the search
+                    // field lives there); no new route, no new state.
+                    onSearchAnime = {
+                        clearFocusAndHideIme()
+                        navController.navigateToTab(HomeRoute)
                     },
                     // SPEC §20 Pause / Resume — both are persisted state flips in
                     // the repository, never a UI-only toggle.

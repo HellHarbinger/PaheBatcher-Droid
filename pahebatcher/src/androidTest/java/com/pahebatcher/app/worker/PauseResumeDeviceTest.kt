@@ -334,8 +334,9 @@ class PauseResumeDeviceTest {
         }
 
         assertTrue(
+            // G4 T: the concept chip adopts the mockup's capitalisation.
             "SPEC §25: the paused state must be rendered as its own concept",
-            composeRule.onAllNodesWithText("paused", substring = true)
+            composeRule.onAllNodesWithText("Paused", substring = true)
                 .fetchSemanticsNodes().isNotEmpty(),
         )
         assertEquals(

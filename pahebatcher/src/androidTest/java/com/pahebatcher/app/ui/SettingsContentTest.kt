@@ -139,21 +139,22 @@ class SettingsContentTest {
         // Exact full text composition — a dead row would add text here. The
         // bottom bar is hidden on this contextual route (design spec §7/§8 — no
         // nav on contextual screens), so no bottom-bar labels appear in the set;
-        // the "Download engine" section title keeps any bare "Downloads" word
+        // the "DOWNLOAD ENGINE" section title keeps any bare "Downloads" word
         // out of the screen text entirely.
         val expectedTexts = listOf(
             "Settings",
-            // Appearance
-            "Appearance",
+            // Appearance (Stitch section labels render uppercase tracking-wider,
+            // so the mockup's heading text arrives upper-cased)
+            "APPEARANCE",
             "Theme",
             "System",
             "Dark",
             "Light",
             "Dynamic color",
             "Replaces the curated palette with your system wallpaper colors.",
-            // Download engine (section title says "Download engine" — no bare
+            // Download engine (section title says "DOWNLOAD ENGINE" — no bare
             // "Downloads" word appears anywhere on this route)
-            "Download engine",
+            "DOWNLOAD ENGINE",
             "Quality",
             "360p",
             "720p",
@@ -204,15 +205,15 @@ class SettingsContentTest {
             "Retries failed downloads automatically when connectivity returns; bounded attempts.",
             // Output location (Phase 13, DECISIONS 92) — resetToDefaults cleared
             // the tree, so the row renders its deterministic NotConfigured text
-            // ("Storage" is its section header).
-            "Storage",
+            // ("STORAGE" is its section header).
+            "STORAGE",
             "Output location",
             "Not set — exports go to Movies/<anime title> (system default).",
             "Choose",
             // Notifications (Phase 13, DECISIONS 96) — the section header AND
-            // the row title both read "Notifications", plus the REAL per-device
+            // the "Notifications" row title (the heading renders upper-cased), plus the REAL per-device
             // status and its action label (when one exists).
-            "Notifications",
+            "NOTIFICATIONS",
             "Notifications",
             notificationStatus,
             // Terminal notifications (Phase 14, PHASE14_PLAN §R7) — two switches
@@ -229,7 +230,7 @@ class SettingsContentTest {
             // radio group. The default interval is reset by @Before, so the
             // "(default)" label's selection is deterministic (its SELECTED state
             // is asserted separately by SettingsPersistenceTest).
-            "Background checks",
+            "BACKGROUND CHECKS",
             "Check frequency",
             "15 minutes (default)",
             "30 minutes",
@@ -238,7 +239,7 @@ class SettingsContentTest {
             "12 hours",
             "How often the background watchlist check runs.",
             // Diagnostics
-            "Diagnostics",
+            "DIAGNOSTICS",
             "Show Console",
             "Adds an in-app log console. Logs are kept only while this is on.",
         ) + notificationAction

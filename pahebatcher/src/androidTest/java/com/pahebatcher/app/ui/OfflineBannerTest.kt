@@ -78,7 +78,7 @@ class OfflineBannerTest {
         homeContent(offline = true)
         composeRule.onNodeWithTag("offline_banner").assertIsDisplayed()
         composeRule
-            .onNodeWithText("You're offline — network features are unavailable.")
+            .onNodeWithText("Offline — local downloads remain playable")
             .assertIsDisplayed()
     }
 
@@ -219,7 +219,7 @@ class OfflineBannerTest {
         val text = banner.config[SemanticsProperties.Text].joinToString(" ") { it.text }
         assertTrue(
             "the banner carries readable text, never colour alone (actual: '$text')",
-            text.contains("offline"),
+            text.contains("offline", ignoreCase = true),
         )
     }
 }

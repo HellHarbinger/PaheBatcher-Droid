@@ -9,6 +9,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -375,8 +378,13 @@ class SessionsScreenTest {
         // Production lists each unexported file as a bullet item.
         composeRule.onNodeWithText("• Some_Anime-001.mp4").assertIsDisplayed()
         composeRule.onNodeWithText("• Some_Anime-002.mp4").assertIsDisplayed()
+        // The guarantee line also rides the cache notice now — scoped to the
+        // dialog subtree so the assertion still names the dialog's own copy.
         composeRule
-            .onNodeWithText("Exported videos in your library are never touched.")
+            .onNode(
+                hasText("Exported videos in your library are never touched.") and
+                    hasAnyAncestor(hasTestTag("sessions_delete_dialog")),
+            )
             .assertIsDisplayed()
         composeRule
             .onNodeWithText("Removes temporary download cache: 2.0 KB")
@@ -545,7 +553,10 @@ class SessionsScreenTest {
         composeRule.onNodeWithTag("sessions_delete_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("• Some_Anime-001.mp4").assertIsDisplayed()
         composeRule
-            .onNodeWithText("Exported videos in your library are never touched.")
+            .onNode(
+                hasText("Exported videos in your library are never touched.") and
+                    hasAnyAncestor(hasTestTag("sessions_delete_dialog")),
+            )
             .assertIsDisplayed()
         composeRule.onNodeWithTag("sessions_confirm_delete").assertIsDisplayed()
         composeRule.onNodeWithTag("sessions_cancel_delete").assertIsDisplayed()

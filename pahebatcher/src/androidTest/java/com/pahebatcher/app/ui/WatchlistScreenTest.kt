@@ -3,6 +3,9 @@ package com.pahebatcher.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +25,7 @@ import com.pahebatcher.app.ui.watchlist.RelinkState
 import com.pahebatcher.app.ui.watchlist.WatchlistScreen
 import com.pahebatcher.app.ui.watchlist.WatchlistUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -123,6 +127,64 @@ class WatchlistScreenTest {
                 )
             }
         }
+    }
+
+    /**
+     * Audit M-1: the disabled Check now chip must LOOK disabled — a neutral
+     * surface with the spec's `text-disabled` content colour — not merely
+     * refuse clicks. The rendered chip is captured in both states and their
+     * average colours must differ measurably; the semantics gate itself stays
+     * covered by the existing enabled/disabled assertions.
+     */
+    @Test
+    fun theCheckNowChipRendersAVisuallyDistinctDisabledState() {
+        setScreen(WatchlistUiState(entries = listOf(entry()), checking = true))
+        composeRule.onNodeWithTag("watchlist_check_now").assertIsNotEnabled()
+        val disabled = chipAverageColor()
+
+        uiState = uiState.copy(checking = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("watchlist_check_now").assertIsEnabled()
+        val enabled = chipAverageColor()
+
+        val delta = maxOf(
+            kotlin.math.abs(disabled.red - enabled.red),
+            kotlin.math.abs(disabled.green - enabled.green),
+            kotlin.math.abs(disabled.blue - enabled.blue),
+        )
+        assertTrue(
+            "disabled Check now must render a different colour than enabled " +
+                "(disabled=$disabled enabled=$enabled delta=$delta)",
+            delta > 0.02f,
+        )
+    }
+
+    /** Grid-sampled average colour of the Check now chip as actually rendered. */
+    private fun chipAverageColor(): Color {
+        val pixels = composeRule
+            .onNodeWithTag("watchlist_check_now")
+            .captureToImage()
+            .toPixelMap()
+        var red = 0f
+        var green = 0f
+        var blue = 0f
+        var count = 0
+        val stepX = maxOf(1, pixels.width / 16)
+        val stepY = maxOf(1, pixels.height / 8)
+        var y = 0
+        while (y < pixels.height) {
+            var x = 0
+            while (x < pixels.width) {
+                val c = pixels[x, y]
+                red += c.red
+                green += c.green
+                blue += c.blue
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        return Color(red / count, green / count, blue / count)
     }
 
     @Test

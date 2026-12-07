@@ -16,6 +16,14 @@ import androidx.compose.ui.graphics.Color
  * - Every on-color pair is validated against WCAG 2.1 by ColorContrastTest:
  *   >= 4.5:1 for normal text pairs, >= 3:1 for UI boundaries (outline vs
  *   surfaces/containers).
+ *
+ * OWNERSHIP (audit L-8): this file defines the Material 3 ColorScheme ROLES
+ * for both themes; [StitchTonal] owns the mockup's tonal STEPS. A handful of
+ * hex values are intentionally identical across the two (e.g. `DarkOutline` ==
+ * `StitchTonal.TextTertiary`, `LightPrimary` == `StitchTonal.Primary40`) —
+ * independent tokens that trace to the same design reference. That equality
+ * is pinned by `StitchPaletteDriftTest` so neither side can drift silently;
+ * change a value there consciously, never by accident.
  */
 
 // ---------------------------------------------------------------------------

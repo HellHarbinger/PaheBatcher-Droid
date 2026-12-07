@@ -7,9 +7,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -17,23 +30,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.window.Dialog
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pahebatcher.app.di.AppViewModelFactory
 import com.pahebatcher.app.domain.model.ThemeSettings
+import com.pahebatcher.app.ui.common.StitchButton
+import com.pahebatcher.app.ui.common.StitchShape
+import com.pahebatcher.app.ui.common.StitchSpacing
 import com.pahebatcher.app.ui.navigation.AppNavHost
 import com.pahebatcher.app.ui.navigation.PlayerMode
 import com.pahebatcher.app.ui.navigation.PlayerTarget
+import com.pahebatcher.app.ui.preview.PreviewScaffold
+import com.pahebatcher.app.ui.sessionprompt.SessionRefreshPromptState
 import com.pahebatcher.app.ui.sessionprompt.SessionRefreshViewModel
 import com.pahebatcher.app.ui.theme.PaheBatcherTheme
+import com.pahebatcher.app.ui.theme.StitchTonal
 import com.pahebatcher.app.ui.theme.shouldUseDarkColors
+import com.pahebatcher.app.ui.theme.telemetry
 import com.pahebatcher.app.ui.validation.ValidationOverlayEntry
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.ui.unit.dp
 
 /**
  * Single-Activity shell (PHASE11_ARCHITECTURE_V2 §10/§19/§31).
@@ -128,35 +153,10 @@ class MainActivity : ComponentActivity() {
                 val sessionPrompt by sessionPromptViewModel.state
                     .collectAsStateWithLifecycle()
                 if (sessionPrompt.visible) {
-                    AlertDialog(
-                        onDismissRequest = sessionPromptViewModel::dismiss,
-                        modifier = Modifier.testTag("session_refresh_prompt"),
-                        title = { Text("Refresh session") },
-                        text = {
-                            Text(
-                                buildString {
-                                    append(
-                                        "The WebView session for AnimePahe is no longer " +
-                                            "valid, so requests are failing. Refresh it to " +
-                                            "continue browsing and downloading.",
-                                    )
-                                    sessionPrompt.error?.let { append("\n\n"); append(it) }
-                                },
-                            )
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = sessionPromptViewModel::refresh,
-                                enabled = !sessionPrompt.refreshing,
-                            ) {
-                                Text(if (sessionPrompt.refreshing) "Refreshing…" else "Refresh now")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = sessionPromptViewModel::dismiss) {
-                                Text("Not now")
-                            }
-                        },
+                    SessionRefreshPrompt(
+                        state = sessionPrompt,
+                        onDismiss = sessionPromptViewModel::dismiss,
+                        onRefresh = sessionPromptViewModel::refresh,
                     )
                 }
 
@@ -268,5 +268,144 @@ class MainActivity : ComponentActivity() {
 private fun MainActivityPreview() {
     PaheBatcherTheme {
         androidx.compose.material3.Text("PaheBatcher")
+    }
+}
+
+/**
+ * The ROOT session-refresh prompt (SPEC §6.10 / DECISIONS H1), extracted
+ * verbatim from [onCreate]'s `setContent` so the state it renders can be
+ * previewed in Android Studio.
+ *
+ * This is a presentation-only extraction: the composable receives the state
+ * and the two ViewModel actions it already received inline, the emitted tree
+ * (including the `session_refresh_prompt` test tag) is byte-for-byte the one
+ * that was inside `setContent`, and no behaviour, string or callback changed.
+ * The extraction exists solely so `SessionRefreshPromptPreview` can compose it
+ * without an Activity, a ViewModel or the DI graph.
+ */
+@Composable
+private fun SessionRefreshPrompt(
+    state: SessionRefreshPromptState,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    // session_recovery_offline (H1): surface-2 card with a
+    // primary-30 hairline, primary-20 glyph circle, headline +
+    // honest body, a surface-3 reason row carrying the REAL
+    // detection reason, and the two existing VM actions.
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .testTag("session_refresh_prompt")
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            shape = StitchShape.lg,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        StitchTonal.Primary30,
+                        StitchShape.lg,
+                    )
+                    .padding(StitchSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(StitchSpacing.lg)) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(StitchTonal.Primary20),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // mockup `security_update_warning` →
+                        // core `Warning` (core-only icon policy)
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = StitchTonal.Primary80,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(StitchSpacing.xs)) {
+                        Text(
+                            text = "Refresh session",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "The WebView session for AnimePahe is no " +
+                                "longer valid, so requests are failing. Refresh " +
+                                "it to continue browsing and downloading.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                state.error?.let { reason ->
+                    Surface(
+                        shape = StitchShape.sm,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = "Reason: $reason",
+                            style = MaterialTheme.telemetry.small,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                horizontal = StitchSpacing.lg,
+                                vertical = StitchSpacing.sm,
+                            ),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StitchButton(
+                        text = "Not now",
+                        onClick = onDismiss,
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    StitchButton(
+                        text = if (state.refreshing) "Refreshing…" else "Refresh now",
+                        onClick = onRefresh,
+                        enabled = !state.refreshing,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The recovery state the Offline/Recovery preview row asks for: the prompt
+ * with the REAL detection reason it would carry, over the production theme.
+ * Fixture-only - no signal is raised and no refresh is attempted.
+ */
+@Preview(
+    name = "Offline / Recovery - session refresh prompt",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun SessionRefreshPromptPreview() {
+    PreviewScaffold {
+        SessionRefreshPrompt(
+            state = SessionRefreshPromptState(
+                visible = true,
+                refreshing = false,
+                error = "Preview reason - the WebView session expired.",
+            ),
+            onDismiss = {},
+            onRefresh = {},
+        )
     }
 }

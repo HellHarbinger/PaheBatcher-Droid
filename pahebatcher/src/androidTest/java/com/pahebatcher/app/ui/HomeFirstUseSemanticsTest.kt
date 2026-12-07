@@ -15,15 +15,18 @@ import com.pahebatcher.app.ui.theme.PaheBatcherTheme
 
 /**
  * §36-3 — Home first-use semantics (PHASE11_ARCHITECTURE_V2 §12, F-03):
- * the semantics tree contains EXACTLY the §12 composition and nothing else —
- * no invented rows, cards, recommendations, or fake data.
+ * the semantics tree contains EXACTLY the first-launch Stitch composition and
+ * nothing else — no invented rows, cards, recommendations, or fake data.
  *
- * Expected text set (exact, order-insensitive):
+ * Expected text set (exact, order-insensitive) — `home_first_launch`:
  *  1. top-bar title "PaheBatcher"
- *  2. tagline "Search animepahe, pick episodes, download and watch them."
- *  3. search field hint "Search anime titles…"
- *  4. storage location "Videos are saved to Movies/PaheBatcher/"
- *  5. empty-downloads guidance "No downloads yet — downloads you start will appear here."
+ *  2. hero eyebrow "ANIMEPAHE CLIENT"
+ *  3. hero headline "Discover, select, and batch-download anime."
+ *  4. hero body (the queue-up-to-100 sentence)
+ *  5. search placeholder "Search anime title..."
+ *  6. section label "QUICK ROUTES"
+ *  7-10. the two Quick-route rows (title + subtitle each)
+ *  11. empty-downloads guidance "No downloads yet — downloads you start will appear here."
  *
  * Any additional text node (an invented card/row) fails the set equality; any
  * missing required element fails it too. First use has no search results, so
@@ -53,15 +56,22 @@ class HomeFirstUseSemanticsTest {
 
         val expectedTexts = listOf(
             "PaheBatcher",
-            "Search animepahe, pick episodes, download and watch them.",
-            "Search anime titles…",
-            "Videos are saved to Movies/<anime title>/",
+            "ANIMEPAHE CLIENT",
+            "Discover, select, and batch-download anime.",
+            "Search the catalogue, inspect episode lists and audio variants, and " +
+                "queue up to 100 episodes in the background.",
+            "Search anime title...",
+            "QUICK ROUTES",
+            "Watchlist",
+            "Track anime URLs and check for new episodes",
+            "Download & storage settings",
+            "1080p default · Movies/<title>/ · Wi-Fi preferences",
             "No downloads yet — downloads you start will appear here.",
         ).sorted()
 
         val actualTexts = composeRule.allTexts()
         assertEquals(
-            "first-use semantics tree must contain exactly the §12 composition",
+            "first-use semantics tree must contain exactly the Stitch composition",
             expectedTexts,
             actualTexts.sorted(),
         )

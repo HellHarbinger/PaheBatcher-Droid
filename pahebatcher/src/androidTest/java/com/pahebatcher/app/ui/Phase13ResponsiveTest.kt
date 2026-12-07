@@ -7,13 +7,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,6 +25,8 @@ import com.pahebatcher.app.data.export.OutputTreeState
 import com.pahebatcher.app.data.local.entity.WatchlistEntity
 import com.pahebatcher.app.domain.watchlist.RelinkCandidate
 import com.pahebatcher.app.ui.common.OfflineBanner
+import com.pahebatcher.app.ui.home.HomeScreen
+import com.pahebatcher.app.ui.home.SearchUiState
 import com.pahebatcher.app.ui.settings.NotificationPermissionUiState
 import com.pahebatcher.app.ui.settings.SettingsScreen
 import com.pahebatcher.app.ui.settings.SettingsUiState
@@ -29,6 +35,8 @@ import com.pahebatcher.app.ui.watchlist.RelinkState
 import com.pahebatcher.app.ui.watchlist.WatchlistScreen
 import com.pahebatcher.app.ui.watchlist.WatchlistUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -192,7 +200,7 @@ class Phase13ResponsiveTest {
 
     private fun assertBannerVisible() {
         composeRule
-            .onNodeWithText("You're offline — network features are unavailable.")
+            .onNodeWithText("Offline — local downloads remain playable")
             .assertIsDisplayed()
         composeRule.onNodeWithTag("offline_banner").assertIsDisplayed()
     }
@@ -331,5 +339,130 @@ class Phase13ResponsiveTest {
         // 108.8 still holds visually at the largest scale: no selection yet.
         composeRule.onNodeWithTag("relink_confirm").assertIsNotEnabled()
         composeRule.onNodeWithTag("relink_cancel").assertIsDisplayed()
+    }
+
+    // -----------------------------------------------------------------------
+    // Audit L-3 — section headings at fontScale 2.0 (wrap, never ellipsize)
+    // -----------------------------------------------------------------------
+
+    /**
+     * A long section heading must stay FULLY readable at the platform's
+     * largest font scale on a narrow window: it wraps instead of being
+     * silently ellipsised. The layout is read back from the real
+     * [TextLayoutResult], so restoring `maxLines = 1` + `TextOverflow.Ellipsis`
+     * fails this test (`hasVisualOverflow` flips true) — a mere text-presence
+     * assertion could not tell the two apart.
+     */
+    @Test
+    fun longSectionHeadersStayFullyVisibleAtTheLargestFontScale() {
+        // 200dp at 2x is the axis where a single-line heading genuinely runs
+        // out of width — the condition the ellipsis used to hide.
+        composeAt(widthDp = 200, fontScale = 2f, content = settingsContent())
+
+        for (header in listOf("DOWNLOAD ENGINE", "DIAGNOSTICS")) {
+            val heading = composeRule.onNodeWithText(header, useUnmergedTree = true)
+            heading.performScrollTo().assertIsDisplayed()
+
+            val results = mutableListOf<TextLayoutResult>()
+            heading.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                it(results)
+            }
+            assertTrue("'$header' must expose its TextLayoutResult", results.isNotEmpty())
+            assertFalse(
+                "'$header' must wrap rather than ellipsize/clip at fontScale 2.0 " +
+                    "(hasVisualOverflow)",
+                results.first().hasVisualOverflow,
+            )
+
+            val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+            val bounds = heading.fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                "'$header' must stay inside the root horizontally " +
+                    "(bounds=$bounds root=$root)",
+                bounds.left >= root.left - 1f && bounds.right <= root.right + 1f,
+            )
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Audit L-4 — constrained (~400dp) height: reachability + no overflow
+    // -----------------------------------------------------------------------
+
+    private fun homeContent(): @Composable () -> Unit = {
+        PaheBatcherTheme {
+            HomeScreen(
+                searchState = SearchUiState(),
+                onQueryChange = {},
+                onSubmitSearch = {},
+                onRetrySearch = {},
+                onOpenSettings = {},
+                onOpenDownloads = {},
+                onOpenDetails = {},
+                onLongPress = {},
+            )
+        }
+    }
+
+    /**
+     * Representative root screen at ~400dp height (landscape / freeform
+     * proxy): primary content must scroll into view instead of being
+     * permanently clipped, and full-width chrome must not overflow
+     * horizontally. Uses a dp box, never the physical device resolution.
+     */
+    @Test
+    fun homeContentStaysReachableAtConstrainedHeight() {
+        composeAt(widthDp = 412, heightDp = 400, content = homeContent())
+
+        // Horizontal check first, before scrolling changes vertical offsets.
+        val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val field = composeRule
+            .onNodeWithTag("search_field")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(
+            "search field must stay inside the constrained window " +
+                "(field=$field root=$root)",
+            field.left >= root.left - 1f && field.right <= root.right + 1f,
+        )
+
+        // The primary content below the fold is reachable by scrolling.
+        composeRule
+            .onNodeWithText("Download & storage settings")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "No downloads yet — downloads you start will appear here.",
+            )
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    /** Dense screen at ~400dp height: its last section stays reachable. */
+    @Test
+    fun settingsContentStaysReachableAtConstrainedHeight() {
+        composeAt(widthDp = 412, heightDp = 400, content = settingsContent())
+
+        val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val appearance = composeRule
+            .onNodeWithText("APPEARANCE", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(
+            "section headings must not overflow the constrained window " +
+                "(heading=$appearance root=$root)",
+            appearance.left >= root.left - 1f && appearance.right <= root.right + 1f,
+        )
+
+        // The final section AND one of its controls are scroll-into-view
+        // reachable — not permanently clipped by the short window.
+        composeRule
+            .onNodeWithText("DIAGNOSTICS", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Show Console")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

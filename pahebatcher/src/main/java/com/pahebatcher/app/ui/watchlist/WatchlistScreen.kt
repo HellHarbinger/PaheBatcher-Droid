@@ -1,46 +1,66 @@
 package com.pahebatcher.app.ui.watchlist
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
 import com.pahebatcher.app.data.local.entity.WatchlistEntity
 import com.pahebatcher.app.domain.watchlist.WatchlistCheckResult
 import com.pahebatcher.app.domain.watchlist.WatchlistCheckStatus
 import com.pahebatcher.app.ui.common.OfflineBanner
+import com.pahebatcher.app.ui.common.PosterThumb
+import com.pahebatcher.app.ui.common.StitchButton
+import com.pahebatcher.app.ui.common.StitchCard
+import com.pahebatcher.app.ui.common.StitchShape
+import com.pahebatcher.app.ui.common.StitchSpacing
+import com.pahebatcher.app.ui.common.StitchTopBar
+import com.pahebatcher.app.ui.common.SweepTrack
+import com.pahebatcher.app.ui.preview.PreviewScaffold
+import com.pahebatcher.app.ui.preview.previewWatchlistEmptyState
+import com.pahebatcher.app.ui.preview.previewWatchlistPopulatedState
+import com.pahebatcher.app.ui.theme.StitchTonal
 import com.pahebatcher.app.ui.theme.semantic
+import com.pahebatcher.app.ui.theme.telemetry
 
 /**
  * The watchlist list screen (minimal Phase 13 prerequisite surface).
@@ -57,6 +77,15 @@ import com.pahebatcher.app.ui.theme.semantic
  * * **Relink** (Phase 13, DECISIONS 108) — a per-row manual relink over the
  *   shared candidate search (`cli_relink` with an identifier): candidate
  *   dialog, confirm → persist + standard rescan on the new key.
+ * * **Open details** — the mockup row's 48dp chevron → anime details
+ *   ([onOpenDetails]), an existing route (UI-only integration).
+ *
+ * Layout follows the `watchlist` mockup: contextual top bar with the
+ * primary-20 `Check now` chip, a surface-2 Add panel, the tertiary-bordered
+ * checking strip (sweep bar, real "Scanning <title>…" line) while a run is
+ * active, and surface-2 row cards with a poster monogram slot, the honest
+ * result line and a chevron. The Relink/Remove actions are NOT in the mockup
+ * but must remain reachable (every `wl` verb stays exposed).
  *
  * Nothing here fetches, resolves or downloads: the screen only calls the
  * ViewModel, which calls the use case (AGENTS §4).
@@ -76,26 +105,25 @@ fun WatchlistScreen(
     onSelectRelinkCandidate: (Int) -> Unit,
     onConfirmRelink: () -> Unit,
     onDismissRelink: () -> Unit,
+    // First optional parameter (Compose `ModifierParameter` lint convention).
     modifier: Modifier = Modifier,
+    // mockup chevron → anime details (production wires the route).
+    onOpenDetails: (String) -> Unit = {},
 ) {
+    val runningEntry = uiState.runningSessionId?.let { id ->
+        uiState.entries.firstOrNull { it.sessionId == id }
+    }
+    val runningTitle = runningEntry?.let { displayEntryTitle(it) }
+
     Column(modifier = modifier.fillMaxSize().testTag("watchlist_root")) {
-        TopAppBar(
-            title = { Text("Watchlist") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            },
+        StitchTopBar(
+            title = "Watchlist",
+            onBack = onBack,
             actions = {
-                // `wl check` — one run, gated by the ViewModel so it can never
-                // run twice concurrently.
-                IconButton(
-                    onClick = onCheckNow,
+                CheckNowChip(
                     enabled = !uiState.checking && uiState.entries.isNotEmpty() && !uiState.offline,
-                    modifier = Modifier.testTag("watchlist_check_now"),
-                ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Check now for new episodes")
-                }
+                    onClick = onCheckNow,
+                )
             },
         )
 
@@ -106,76 +134,158 @@ fun WatchlistScreen(
             OfflineBanner()
         }
 
-        // --- `wl add` -------------------------------------------------------
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(StitchSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(StitchSpacing.lg),
         ) {
-            OutlinedTextField(
-                value = uiState.urlInput,
-                onValueChange = onUrlChange,
-                singleLine = true,
-                label = { Text(text = "Anime URL") },
-                isError = uiState.addError != null,
-                supportingText = uiState.addError?.let { { Text(text = it) } },
-                enabled = !uiState.checking,
-                modifier = Modifier.weight(1f).testTag("watchlist_url_field"),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = onAdd,
-                enabled = !uiState.checking,
-                modifier = Modifier.testTag("watchlist_add"),
-            ) { Text(text = "Add") }
-        }
-
-        uiState.addedMessage?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp).testTag("watchlist_add_message"),
-            )
-        }
-        uiState.removedMessage?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp).testTag("watchlist_remove_message"),
-            )
-        }
-        uiState.loadError?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp).testTag("watchlist_load_error"),
-            )
-        }
-
-        if (uiState.checking) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Checking…",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("watchlist_checking"),
-                )
+            // --- `wl add` ---------------------------------------------------
+            item(key = "add-panel") {
+                StitchCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Add anime URL",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(StitchSpacing.sm))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = uiState.urlInput,
+                            onValueChange = onUrlChange,
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    text = "https://animepahe.pw/anime/...",
+                                    color = MaterialTheme.colorScheme.outline,
+                                )
+                            },
+                            isError = uiState.addError != null,
+                            supportingText = uiState.addError?.let { { Text(text = it) } },
+                            enabled = !uiState.checking,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.secondary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("watchlist_url_field"),
+                        )
+                        Spacer(modifier = Modifier.width(StitchSpacing.sm))
+                        StitchButton(
+                            text = "Add",
+                            onClick = onAdd,
+                            enabled = !uiState.checking,
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.testTag("watchlist_add"),
+                        )
+                    }
+                }
             }
-        }
 
-        if (uiState.entries.isEmpty()) {
-            // Honest empty state — the same style as the §12 guidance text.
-            Text(
-                text = "Nothing saved yet. Add an animepahe anime URL to follow new episodes.",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(16.dp).testTag("watchlist_empty"),
-            )
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            uiState.addedMessage?.let { message ->
+                item(key = "added-message") {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(horizontal = StitchSpacing.xs)
+                            .testTag("watchlist_add_message"),
+                    )
+                }
+            }
+            uiState.removedMessage?.let { message ->
+                item(key = "removed-message") {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(horizontal = StitchSpacing.xs)
+                            .testTag("watchlist_remove_message"),
+                    )
+                }
+            }
+            uiState.loadError?.let { message ->
+                item(key = "load-error") {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .padding(horizontal = StitchSpacing.xs)
+                            .testTag("watchlist_load_error"),
+                    )
+                }
+            }
+
+            // --- active check strip (mockup E3) -----------------------------
+            if (uiState.checking) {
+                item(key = "checking-strip") {
+                    StitchCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = StitchTonal.Tertiary30,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // mockup `manage_search` → core `Search`
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = StitchTonal.Tertiary80,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(StitchSpacing.xs))
+                                Text(
+                                    text = "Checking saved anime…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = StitchTonal.Tertiary80,
+                                    modifier = Modifier.testTag("watchlist_checking"),
+                                )
+                            }
+                            // The configured interval lives in Settings/AppConfig
+                            // and is NOT part of WatchlistUiState — no number is
+                            // claimed here (disclosed).
+                        }
+                        SweepTrack(
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 4.dp,
+                            barColor = StitchTonal.Tertiary70,
+                        )
+                        Text(
+                            text = if (runningTitle != null) {
+                                "Scanning $runningTitle…"
+                            } else {
+                                "Scanning saved anime…"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            // --- empty state -------------------------------------------------
+            if (uiState.entries.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        text = "Nothing saved yet. Add an animepahe anime URL to follow new episodes.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(StitchSpacing.xs)
+                            .testTag("watchlist_empty"),
+                    )
+                }
+            } else {
                 items(uiState.entries, key = { it.sessionId }) { entry ->
                     WatchlistRow(
                         entry = entry,
@@ -187,6 +297,7 @@ fun WatchlistScreen(
                         relinkEnabled = !uiState.checking && !uiState.offline,
                         onRelink = { onRelink(entry) },
                         onRemove = { onRemove(entry.sessionId) },
+                        onOpenDetails = { onOpenDetails(entry.animeSession) },
                     )
                 }
             }
@@ -206,9 +317,73 @@ fun WatchlistScreen(
 }
 
 /**
+ * The mockup's top-bar action: `h-9 px-md rounded-sm bg-primary-20 border
+ * border-primary-40 text-primary-90` chip with the `sync` glyph (core `Refresh`)
+ * inside a 48dp touch target. The tag is the pinned
+ * `watchlist_check_now` contract; disabled exactly like the reference (`checking`,
+ * nothing saved, offline).
+ */
+@Composable
+private fun CheckNowChip(enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
+            .testTag("watchlist_check_now")
+            .clickable(enabled = enabled, onClick = onClick, role = Role.Button),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Disabled = a NEUTRAL surface with the spec's `text-disabled` content
+        // colour (compose spec "Disabled Content" #484854), not an opacity
+        // dim of the enabled chip: the state stays legible and the enabled
+        // violet treatment is unmistakably absent (audit M-1).
+        Row(
+            modifier = Modifier
+                .height(36.dp)
+                .clip(StitchShape.sm)
+                .background(
+                    if (enabled) StitchTonal.Primary20
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                )
+                .border(
+                    1.dp,
+                    if (enabled) StitchTonal.Primary40
+                    else MaterialTheme.colorScheme.outlineVariant,
+                    StitchShape.sm,
+                )
+                .padding(horizontal = StitchSpacing.md),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val contentColor =
+                if (enabled) StitchTonal.Primary90 else StitchTonal.TextDisabled
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(StitchSpacing.xs))
+            Text(
+                text = "Check now",
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
  * One saved anime. The `result` line is the last [WatchlistCheckResult] for
- * that session; while it is being checked, a small indicator plus its session
- * show which entry the run is on (real progress, not an animation).
+ * that session; while it is being checked, the strip above names the entry the
+ * run is on (real progress, not an animation).
+ *
+ * Card = mockup `surface-2 border-divider rounded-md pl-md pr-xs py-md`: poster
+ * monogram slot 56x80, `title-sm` line, honest result line (NEW_EPISODES in the
+ * success telemetry style, up-to-date secondary, failures error), the relative
+ * last-checked line, and the 48dp chevron → details. Relink/Remove stay below
+ * the hairline — the mockup omits them, but every `wl` verb must stay reachable.
  */
 @Composable
 private fun WatchlistRow(
@@ -219,77 +394,116 @@ private fun WatchlistRow(
     relinkEnabled: Boolean,
     onRelink: () -> Unit,
     onRemove: () -> Unit,
+    onOpenDetails: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // A placeholder title is the session UUID (`wl add` before the first check).
     val title = displayEntryTitle(entry)
 
-    Card(
+    StitchCard(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
             .testTag("watchlist_row"),
+        contentPadding = PaddingValues(
+            start = StitchSpacing.lg,
+            end = StitchSpacing.xs,
+            top = StitchSpacing.lg,
+            bottom = StitchSpacing.lg,
+        ),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PosterThumb(title = title, width = 56.dp, height = 80.dp)
+            Spacer(modifier = Modifier.width(StitchSpacing.lg))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(StitchSpacing.xs),
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                 )
+                result?.let { value ->
+                    val failed = value.status != WatchlistCheckStatus.UP_TO_DATE &&
+                        value.status != WatchlistCheckStatus.NEW_EPISODES
+                    Text(
+                        text = describeResult(value),
+                        // mockup: queued-results ride the telemetry style, every
+                        // other honest line is body copy.
+                        style = if (value.status == WatchlistCheckStatus.NEW_EPISODES) {
+                            MaterialTheme.telemetry.small
+                        } else {
+                            MaterialTheme.typography.bodySmall
+                        },
+                        // Status line: success-80 telemetry for queued episodes,
+                        // secondary for "up to date", the error token for failures.
+                        color = when {
+                            failed -> MaterialTheme.colorScheme.error
+                            value.status == WatchlistCheckStatus.NEW_EPISODES ->
+                                MaterialTheme.semantic.success
+
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.testTag("watchlist_row_result"),
+                    )
+                }
                 if (running) {
-                    // 8dp gap between the title and its status indicator
-                    // (design spacing scale — icon-to-text rhythm).
-                    Spacer(modifier = Modifier.width(8.dp))
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Checking now…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StitchTonal.Tertiary80,
+                    )
+                } else if (entry.lastCheckedAt > 0L) {
+                    Text(
+                        text = "Last checked ${formatCheckedAt(entry.lastCheckedAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
                 }
             }
-            Text(
-                text = "${entry.quality}p · ${entry.audioLang} · retry ${entry.autoRetry} · " +
-                    "parallel ${entry.maxParallel}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(StitchShape.full)
+                    .clickable(onClick = onOpenDetails, role = Role.Button),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowRight,
+                    contentDescription = "Open $title",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(top = StitchSpacing.sm))
+        Row(modifier = Modifier.padding(top = StitchSpacing.sm)) {
+            // manual relink on EVERY row —
+            // present regardless of the entry's status, guarded exactly
+            // like `Check now` (97.4 network, AGENTS §12 re-entrancy).
+            StitchButton(
+                text = "Relink",
+                onClick = onRelink,
+                enabled = relinkEnabled,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("watchlist_row_relink"),
             )
-            if (entry.lastCheckedAt > 0L) {
-                Text(
-                    text = "Checked ${formatCheckedAt(entry.lastCheckedAt)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            result?.let { value ->
-                val failed = value.status != WatchlistCheckStatus.UP_TO_DATE &&
-                    value.status != WatchlistCheckStatus.NEW_EPISODES
-                Text(
-                    text = describeResult(value),
-                    style = MaterialTheme.typography.bodySmall,
-                    // Status line: the semantic success token (status-only by
-                    // Color.kt §2.3), failures keep the error token.
-                    color = if (failed) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.semantic.success
-                    },
-                    modifier = Modifier.padding(top = 4.dp).testTag("watchlist_row_result"),
-                )
-            }
-            HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-            Row(modifier = Modifier.padding(top = 8.dp)) {
-                // manual relink on EVERY row —
-                // present regardless of the entry's status, guarded exactly
-                // like `Check now` (97.4 network, AGENTS §12 re-entrancy).
-                OutlinedButton(
-                    onClick = onRelink,
-                    enabled = relinkEnabled,
-                    modifier = Modifier.weight(1f).testTag("watchlist_row_relink"),
-                ) { Text(text = "Relink") }
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = onRemove,
-                    enabled = !checking,
-                    modifier = Modifier.weight(1f).testTag("watchlist_row_remove"),
-                ) { Text(text = "Remove") }
-            }
+            Spacer(modifier = Modifier.width(StitchSpacing.sm))
+            StitchButton(
+                text = "Remove",
+                onClick = onRemove,
+                enabled = !checking,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("watchlist_row_remove"),
+            )
         }
     }
 }
@@ -318,6 +532,10 @@ private fun RelinkDialog(
     val selected = state.candidates.getOrNull(state.selectedIndex)
     AlertDialog(
         onDismissRequest = { if (!state.confirming) onDismiss() },
+        // Design-system dialog styling (16dp radius, surface2 fill) —
+        // same contract as the leave-batch confirmation.
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(text = "Relink \"${displayEntryTitle(state.entry)}\"") },
         text = {
             when {
@@ -475,14 +693,70 @@ internal fun describeResult(result: WatchlistCheckResult): String = when (result
 
 /**
  * `lastCheckedAt` is a wall-clock epoch; render it relative so the row does not
- * age into a misleading bare timestamp.
+ * age into a misleading bare timestamp (mockup "Last checked 4m ago").
  */
 private fun formatCheckedAt(epochMillis: Long): String {
     val delta = System.currentTimeMillis() - epochMillis
     return when {
         delta < 60_000L -> "just now"
-        delta < 3_600_000L -> "${delta / 60_000L} min ago"
-        delta < 86_400_000L -> "${delta / 3_600_000L} h ago"
-        else -> "${delta / 86_400_000L} d ago"
+        delta < 3_600_000L -> "${delta / 60_000L}m ago"
+        delta < 86_400_000L -> "${delta / 3_600_000L}h ago"
+        else -> "${delta / 86_400_000L}d ago"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Android Studio previews (audit Phase 4).
+//
+// Deterministic fixtures live in ui/preview/PreviewData.kt; these functions
+// are never called by the app. Open this file in Android Studio to render the
+// empty and populated surfaces side by side.
+// ---------------------------------------------------------------------------
+
+@Preview(
+    name = "Watchlist - empty",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun WatchlistEmptyPreview() {
+    PreviewScaffold {
+        WatchlistScreen(
+            uiState = previewWatchlistEmptyState(),
+            onBack = {},
+            onUrlChange = {},
+            onAdd = {},
+            onRemove = {},
+            onCheckNow = {},
+            onRelink = {},
+            onSelectRelinkCandidate = {},
+            onConfirmRelink = {},
+            onDismissRelink = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Watchlist - populated",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun WatchlistPopulatedPreview() {
+    PreviewScaffold {
+        WatchlistScreen(
+            uiState = previewWatchlistPopulatedState(),
+            onBack = {},
+            onUrlChange = {},
+            onAdd = {},
+            onRemove = {},
+            onCheckNow = {},
+            onRelink = {},
+            onSelectRelinkCandidate = {},
+            onConfirmRelink = {},
+            onDismissRelink = {},
+        )
     }
 }

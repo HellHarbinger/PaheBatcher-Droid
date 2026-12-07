@@ -1,67 +1,101 @@
 package com.pahebatcher.app.ui.downloads
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
 import com.pahebatcher.app.domain.util.StringUtils
+import com.pahebatcher.app.ui.common.IconCircle
+import com.pahebatcher.app.ui.common.StitchButton
+import com.pahebatcher.app.ui.common.StitchCard
+import com.pahebatcher.app.ui.common.StitchChipButton
+import com.pahebatcher.app.ui.common.StitchIcons
+import com.pahebatcher.app.ui.common.StitchShape
+import com.pahebatcher.app.ui.common.StitchSpacing
+import com.pahebatcher.app.ui.common.StitchTopBar
+import com.pahebatcher.app.ui.common.StatusChip
+import com.pahebatcher.app.ui.common.TelemetrySmall
 import com.pahebatcher.app.ui.mapper.DownloadRowMapper
 import com.pahebatcher.app.ui.mapper.DownloadRowUi
 import com.pahebatcher.app.ui.mapper.DownloadUserConcept
-import com.pahebatcher.app.ui.theme.telemetry
+import com.pahebatcher.app.ui.preview.PreviewScaffold
+import com.pahebatcher.app.ui.preview.previewDownloadsActiveState
+import com.pahebatcher.app.ui.preview.previewDownloadsCompletedState
+import com.pahebatcher.app.ui.preview.previewDownloadsEmptyState
+import com.pahebatcher.app.ui.preview.previewDownloadsFailedState
+import com.pahebatcher.app.ui.theme.StitchTonal
+import com.pahebatcher.app.ui.theme.semantic
+import java.util.Locale
 
 /**
- * Phase 11 §16/§17: Downloads dashboard.
+ * Phase 11 §16/§17: Downloads dashboard — Stitch OLED restyle (task §8).
  *
- * - Seven user concepts only (RESOLVING shows as `queued` + the "preparing link"
- *   sub-label, `PAUSED` shows as `paused`); the engine's 8 states never leak
- *   into the vocabulary. `PAUSED` exists because SPEC §25 lists `paused` among
- *   the states the dashboard must show.
- * - Progress is a pure product of the persisted Room row (§16.1): determinate
- *   bar + numeric percentage only when `totalSegments > 0`; indeterminate
- *   styling for in-flight rows with an unknown total; never a fabricated `0%`.
- * - Speed/ETA render ONLY from non-null mapper output — `0 B/s` / `0:00` are
- *   unrepresentable (§16.1).
- * - Actions are exactly the §17.1 matrix: Cancel / Retry / Play plus the SPEC
- *   §20 Pause and Resume controls (Pause on a pausable row, Resume on a paused
- *   one). No export control.
- * - Terminal concepts (completed/failed/cancelled) announce via a polite live
- *   region; per-persist progress ticks never announce (§21.2).
- * - Final-audit H5 (SPEC §26 "Display human-readable errors"): a failed action
- *   (Cancel/Retry/Pause/Resume threw) renders a dismissible error banner under
- *   the top app bar — polite live region, never silently swallowed.
+ * Layout mirrors the `downloads_main` / `downloads_empty_replace` mockups:
+ *
+ * - top bar: brand title + the Sessions entry (CD-pinned icon, `downloads_open_sessions`)
+ *   + settings icon (mockup bar has both);
+ * - derived filter tabs `All/Active/Completed/Failed (N)` — computed UI-only
+ *   from the real rows, no new state source;
+ * - one surface-2 card per row: rounded-xs concept chip + uppercase audio meta →
+ *   episode line → anime title → header actions → 6dp progress → split
+ *   telemetry (progress/rate left, speed/ETA right in info colour) → footer
+ *   (`Replace file` + `Play` on COMPLETED, mockup `border-t` divider);
+ * - empty state = centred card, honest copy, `Search anime` → Home tab;
+ * - `Replace file` = modal bottom sheet (scrim, error hairline, honest body
+ *   naming the real episode/variant).
+ *
+ * Unchanged contracts: seven user concepts (§16), the §17.1 action matrix (the
+ * row's flags are the ONLY source of its controls), speed/ETA null-guards
+ * (§16.1 — `0 B/s`/`0:00` unrepresentable), terminal-only polite live regions
+ * (§21.2), H5 error banners, DECISIONS 152 replacement flow, and the pinned
+ * semantics tree (tags, exact texts, traversal order, exact CD set).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,24 +117,48 @@ fun DownloadsScreen(
     actionError: String? = null,
     onDismissActionError: () -> Unit = {},
     // `Replace file` (DECISIONS 152): the COMPLETED-row affordance and its
-    // confirmation dialog. All four default to inert so screen-level render
+    // confirmation sheet. All four default to inert so screen-level render
     // tests keep working unchanged, and nothing here can start a download.
     onReplaceFile: (String) -> Unit = {},
     replacementTarget: String? = null,
     onConfirmReplacement: () -> Unit = {},
     onDismissReplacement: () -> Unit = {},
+    // Stitch mockup top bar: settings gear (push) and the empty-state
+    // `Search anime` action (Home tab). Inert defaults keep render tests free
+    // of navigation plumbing; production wires both in AppNavHost.
+    onOpenSettings: () -> Unit = {},
+    onSearchAnime: () -> Unit = {},
 ) {
+    // UI-only derived filter over the real rows — never a second state source.
+    var filter by remember { mutableStateOf(DownloadFilter.ALL) }
+
     Column(modifier = modifier.fillMaxSize().testTag("downloads_root")) {
-        TopAppBar(
-            title = { Text("Downloads") },
+        StitchTopBar(
+            title = "Downloads",
             actions = {
+                // DECISIONS 110: the ONLY way into Sessions — real CD, real
+                // 48dp target, pinned by the a11y contract (icon-only, so no
+                // duplicate "Sessions" text node exists on this screen).
                 IconButton(
                     onClick = onOpenSessions,
-                    modifier = Modifier.testTag("downloads_open_sessions"),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("downloads_open_sessions"),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.List,
+                        imageVector = StitchIcons.Folder,
                         contentDescription = "Sessions",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Settings",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             },
@@ -110,21 +168,23 @@ fun DownloadsScreen(
         // visible. Text IS the message (never color alone, §21), announced via
         // a polite live region so TalkBack reports it without interrupting.
         if (actionError != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            StitchCard(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs)
                     .testTag("downloads_action_error")
                     .semantics { liveRegion = LiveRegionMode.Polite },
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = actionError,
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onDismissActionError) { Text("Dismiss") }
@@ -137,18 +197,20 @@ fun DownloadsScreen(
         // text-first, polite-live-region treatment as the action banner; it
         // clears itself when the next emission maps cleanly (state, not event).
         uiState.loadError?.let { message ->
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            StitchCard(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs)
                     .testTag("downloads_load_error")
                     .semantics { liveRegion = LiveRegionMode.Polite },
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
             ) {
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -159,53 +221,77 @@ fun DownloadsScreen(
                 contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator() }
 
-            uiState.rows.isEmpty() -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                // Design refinement: the empty state is a centered flat card
-                // (surface2 fill + 1dp divider hairline + 12dp radius, 24dp
-                // padding) exactly as the mockup's empty card — the guidance
-                // text, its test tag and its semantics are untouched.
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Text(
-                        text = "No downloads yet — downloads you start will appear here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
-                    )
-                }
-            }
+            uiState.rows.isEmpty() -> EmptyDownloadsCard(onSearchAnime = onSearchAnime)
 
-            else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(uiState.rows, key = { it.episodeId }) { row ->
-                    DownloadRowCard(
-                        row = row,
-                        onCancel = onCancel,
-                        onRetry = onRetry,
-                        onPlay = onPlay,
-                        onPause = onPause,
-                        onResume = onResume,
-                        // Rendered OUTSIDE the §17.1 matrix on purpose: the
-                        // matrix governs the five repository actions, and
-                        // "Replace file" is a confirmation flow of its own that
-                        // applies to the one terminal concept that owns a file
-                        // (DECISIONS 152).
-                        onReplaceFile = onReplaceFile,
+            else -> {
+                val filteredRows = when (filter) {
+                    DownloadFilter.ALL -> uiState.rows
+                    DownloadFilter.ACTIVE -> uiState.rows.filter { it.concept in ACTIVE_CONCEPTS }
+                    DownloadFilter.COMPLETED ->
+                        uiState.rows.filter { it.concept == DownloadUserConcept.COMPLETED }
+                    DownloadFilter.FAILED -> uiState.rows.filter {
+                        it.concept == DownloadUserConcept.FAILED ||
+                            it.concept == DownloadUserConcept.CANCELLED
+                    }
+                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    FilterTabs(
+                        rows = uiState.rows,
+                        filter = filter,
+                        onFilterChange = { filter = it },
                     )
+                    if (filteredRows.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "No downloads match this filter.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentPadding = PaddingValues(
+                                horizontal = StitchSpacing.lg,
+                                vertical = StitchSpacing.sm,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+                        ) {
+                            items(filteredRows, key = { it.episodeId }) { row ->
+                                DownloadRowCard(
+                                    row = row,
+                                    onCancel = onCancel,
+                                    onRetry = onRetry,
+                                    onPlay = onPlay,
+                                    onPause = onPause,
+                                    onResume = onResume,
+                                    // Rendered OUTSIDE the §17.1 matrix on purpose: the
+                                    // matrix governs the five repository actions, and
+                                    // "Replace file" is a confirmation flow of its own that
+                                    // applies to the one terminal concept that owns a file
+                                    // (DECISIONS 152).
+                                    onReplaceFile = onReplaceFile,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // `Replace file` (DECISIONS 152): the ONE destructive dialog in the
-        // app. Two properties are load-bearing:
+        // `Replace file` (DECISIONS 152): the ONE destructive flow in the app,
+        // now the mockup's modal bottom sheet (C6). Two properties are
+        // load-bearing and unchanged:
         //
         //  * **the row lookup is by id, not by position** — a row that is gone
-        //    (deleted, or renamed away) renders no dialog at all instead of a
+        //    (deleted, or renamed away) renders no sheet at all instead of a
         //    confirmation about nothing;
         //  * **Cancel and back do exactly the same thing** — a state clear in
         //    the ViewModel, with no repository call behind it. The export, its
@@ -215,38 +301,230 @@ fun DownloadsScreen(
         replacementTarget?.let { targetEpisodeId ->
             val targetRow = uiState.rows.firstOrNull { it.episodeId == targetEpisodeId }
             if (targetRow != null) {
-                AlertDialog(
+                val divider = MaterialTheme.colorScheme.outlineVariant
+                ModalBottomSheet(
                     onDismissRequest = onDismissReplacement,
-                    // Design refinement: the confirmation is a TEMPORARY modal
-                    // overlay (M3 Dialog window + scrim dims the list behind it),
-                    // styled to the design system — surface2 fill and the 16dp
-                    // dialog radius instead of the M3 default extra-large pill.
-                    shape = MaterialTheme.shapes.large,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    title = { Text("Replace file") },
-                    text = {
-                        Text(
-                            text = "The file already downloaded for " +
-                                "“${targetRow.title}” (${episodeLabel(targetRow.episodeNumber, targetRow.audioLabel)}) " +
-                                "will be replaced. The existing file is kept until the new " +
-                                "download is finished and verified — but once the new file is " +
-                                "in place, the old one is gone. Continue?",
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = onConfirmReplacement) {
-                            Text("Confirm replacement")
+                    sheetState = rememberModalBottomSheetState(),
+                    // mockup `rounded-t-xl rounded-b-md` on `bg-surface-2`.
+                    shape = RoundedCornerShape(
+                        topStart = 24.dp,
+                        topEnd = 24.dp,
+                        bottomStart = 12.dp,
+                        bottomEnd = 12.dp,
+                    ),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    // mockup `bg-oled-background/80` scrim.
+                    scrimColor = Color.Black.copy(alpha = 0.8f),
+                    dragHandle = null,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(StitchSpacing.lg)
+                            // Render-only handle: PreviewRenderTest captures
+                            // this card instead of guessing which window root
+                            // the sheet landed in.
+                            .testTag("replace_file_sheet"),
+                        verticalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            IconCircle(
+                                containerColor = StitchTonal.Error10,
+                                size = 40.dp,
+                            ) {
+                                // mockup `find_replace` — closest approved core glyph.
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    tint = StitchTonal.Error80,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Replace exported file?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    // The mockup's sentence structure with the REAL
+                                    // episode + variant — honest data, never invented.
+                                    text = "“${targetRow.title}” " +
+                                        "(${episodeLabel(targetRow.episodeNumber, targetRow.audioLabel)}) " +
+                                        "will be re-downloaded. Your existing file is preserved " +
+                                        "until the replacement is verified.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = StitchSpacing.xs),
+                                )
+                            }
                         }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = onDismissReplacement) { Text("Cancel") }
-                    },
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    val stroke = 1.dp.toPx()
+                                    drawLine(
+                                        color = divider,
+                                        start = Offset(0f, stroke / 2f),
+                                        end = Offset(size.width, stroke / 2f),
+                                        strokeWidth = stroke,
+                                    )
+                                },
+                            horizontalArrangement = Arrangement.spacedBy(
+                                StitchSpacing.sm,
+                                Alignment.End,
+                            ),
+                        ) {
+                            StitchButton(
+                                text = "Cancel",
+                                onClick = onDismissReplacement,
+                                modifier = Modifier.weight(1f),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            StitchButton(
+                                text = "Confirm replacement",
+                                onClick = onConfirmReplacement,
+                                modifier = Modifier.weight(1f),
+                                containerColor = StitchTonal.Error10,
+                                contentColor = StitchTonal.Error80,
+                                borderColor = StitchTonal.Error30,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Mockup C5 empty state — honest copy + the real route into searching. */
+@Composable
+private fun EmptyDownloadsCard(onSearchAnime: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        StitchCard(contentPadding = PaddingValues(StitchSpacing.xxxl)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+            ) {
+                IconCircle(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Icon(
+                        imageVector = StitchIcons.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "No downloads yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Episodes you queue or complete will appear here with " +
+                            "real segment and export status.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = StitchSpacing.xs),
+                    )
+                }
+                StitchButton(
+                    text = "Search anime",
+                    onClick = onSearchAnime,
                 )
             }
         }
     }
 }
 
+/** Derived UI-only state filter (mockup `role=tablist` — counts from real rows). */
+private enum class DownloadFilter { ALL, ACTIVE, COMPLETED, FAILED }
+
+/** Concepts the mockup's `Active` tab counts (in-flight + pausable, never terminal). */
+private val ACTIVE_CONCEPTS = setOf(
+    DownloadUserConcept.QUEUED,
+    DownloadUserConcept.DOWNLOADING,
+    DownloadUserConcept.ASSEMBLING,
+    DownloadUserConcept.PAUSED,
+)
+
+@Composable
+private fun FilterTabs(
+    rows: List<DownloadRowUi>,
+    filter: DownloadFilter,
+    onFilterChange: (DownloadFilter) -> Unit,
+) {
+    val all = rows.size
+    val active = rows.count { it.concept in ACTIVE_CONCEPTS }
+    val completed = rows.count { it.concept == DownloadUserConcept.COMPLETED }
+    val failed = rows.count {
+        it.concept == DownloadUserConcept.FAILED ||
+            it.concept == DownloadUserConcept.CANCELLED
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(StitchSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StitchChipButton(
+            text = "All ($all)",
+            onClick = { onFilterChange(DownloadFilter.ALL) },
+            selected = filter == DownloadFilter.ALL,
+            unselectedContainer = MaterialTheme.colorScheme.surfaceContainer,
+            unselectedBorder = MaterialTheme.colorScheme.outlineVariant,
+            unselectedContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        StitchChipButton(
+            text = "Active ($active)",
+            onClick = { onFilterChange(DownloadFilter.ACTIVE) },
+            selected = filter == DownloadFilter.ACTIVE,
+            unselectedContainer = MaterialTheme.colorScheme.surfaceContainer,
+            unselectedBorder = MaterialTheme.colorScheme.outlineVariant,
+            unselectedContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        StitchChipButton(
+            text = "Completed ($completed)",
+            onClick = { onFilterChange(DownloadFilter.COMPLETED) },
+            selected = filter == DownloadFilter.COMPLETED,
+            unselectedContainer = MaterialTheme.colorScheme.surfaceContainer,
+            unselectedBorder = MaterialTheme.colorScheme.outlineVariant,
+            unselectedContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        StitchChipButton(
+            text = "Failed ($failed)",
+            onClick = { onFilterChange(DownloadFilter.FAILED) },
+            selected = filter == DownloadFilter.FAILED,
+            unselectedContainer = MaterialTheme.colorScheme.surfaceContainer,
+            unselectedBorder = MaterialTheme.colorScheme.outlineVariant,
+            unselectedContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * One mockup download row (`bg-surface-2 border rounded-md p-md`).
+ *
+ * TalkBack order mirrors visual order (§21.7): chip + meta → episode line →
+ * anime title → header actions → progress → telemetry → footer actions.
+ * Every control comes straight from the §17.1 flags — the layout never
+ * invents or hides an action.
+ */
 @Composable
 private fun DownloadRowCard(
     row: DownloadRowUi,
@@ -259,153 +537,320 @@ private fun DownloadRowCard(
     // screen/row render test keeps working without the new plumbing.
     onReplaceFile: (String) -> Unit = {},
 ) {
-    val conceptLabel = row.concept.name.lowercase()
     val isTerminal = row.concept == DownloadUserConcept.COMPLETED ||
         row.concept == DownloadUserConcept.FAILED ||
         row.concept == DownloadUserConcept.CANCELLED
     val percent = row.progressPercent
+    val actions = row.actions
+    val hasHeaderActions = actions.pause || actions.resume || actions.cancel || actions.retry
+    val hasFooter = actions.play || row.concept == DownloadUserConcept.COMPLETED
+    val chip = conceptChipColors(row.concept)
+    // Mockup `JPN · 1080P` meta — only the REAL persisted audio code renders;
+    // there is no quality field in the row, so no resolution is invented.
+    val meta = row.audio.trim().uppercase(Locale.ROOT).takeIf { it.isNotBlank() }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+    StitchCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (row.concept == DownloadUserConcept.FAILED) {
+            // mockup failed row `border-error/40`.
+            MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        contentPadding = PaddingValues(StitchSpacing.md),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            // Row content order (§16 + §21.7): title → episode → chip → progress → actions.
-            Text(
-                text = row.title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                // Slice B: the row's OWN persisted audio rides on the existing
-                // episode line as a compact secondary label, so the SUB and DUB
-                // downloads of one episode are tellable apart without a new
-                // column, a new control or a second line (AGENTS §6 — smallest
-                // change that answers the question).
-                text = episodeLabel(row.episodeNumber, row.audioLabel),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(StitchSpacing.xs),
             ) {
-                ConceptChip(
-                    label = conceptLabel,
-                    // §21.2: terminal transitions are announced; progress ticks never are.
-                    announceOnChange = isTerminal,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
+                ) {
+                    StatusChip(
+                        // §16 vocabulary: the SEVEN concepts, capitalised exactly as
+                        // the mockup chips render them ("Downloading", "Queued", …).
+                        label = row.concept.name
+                            .lowercase()
+                            .replaceFirstChar { it.uppercaseChar() },
+                        shape = StitchShape.xs,
+                        borderColor = Color.Transparent,
+                        containerColor = chip.first,
+                        contentColor = chip.second,
+                        // §21.2: only terminal transitions announce (polite).
+                        announce = isTerminal,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = conceptIcon(row.concept),
+                                contentDescription = null,
+                                tint = chip.second,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        },
+                    )
+                    if (meta != null) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Text(
+                    text = episodeLabel(row.episodeNumber, row.audioLabel),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = row.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (row.subLabel != null) {
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = row.subLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (row.errorMessage != null) {
+                    Text(
+                        text = row.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            if (row.errorMessage != null) {
-                Text(
-                    text = row.errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-
-            // §16.1: determinate only when the persisted total is known; otherwise
-            // in-flight rows get indeterminate styling and QUEUED rows get no bar.
-            when {
-                percent != null -> LinearProgressIndicator(
-                    progress = { percent / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                )
-
-                row.concept == DownloadUserConcept.DOWNLOADING ||
-                    row.concept == DownloadUserConcept.ASSEMBLING -> LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                )
-            }
-
-            val metrics = buildList {
-                segmentsText(row)?.let { add(it) }
-                // SPEC §25: real bytes written. A row that has not written any
-                // shows nothing — never a fabricated "0 B".
-                if (row.downloadedBytes > 0) add(StringUtils.fmtBytes(row.downloadedBytes))
-                if (percent != null) add("$percent%")
-                DownloadRowMapper.formatSpeed(row.speedBps)?.let { add(it) }
-                DownloadRowMapper.formatEta(row.etaSeconds)?.let { add(it) }
-                if (row.retryCount > 0) add("retries: ${row.retryCount}")
-            }
-            if (metrics.isNotEmpty()) {
-                Text(
-                    text = metrics.joinToString(" · "),
-                    // Design refinement: telemetry values (bytes, %, speed, ETA,
-                    // retries) ride the monospaced tabular style so a live row
-                    // never jitters or wraps awkwardly on a narrow screen.
-                    style = MaterialTheme.telemetry.small,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-
-            // §17.1 matrix: a control is rendered only when its flag is true, so
-            // Pause and Resume are mutually exclusive by construction (a row is
-            // either pausable or paused, never both).
-            if (row.actions.pause || row.actions.resume || row.actions.cancel ||
-                row.actions.retry || row.actions.play
-            ) {
+            if (hasHeaderActions) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(StitchSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (row.actions.pause) {
-                        TextButton(onClick = { onPause(row.episodeId) }) { Text("Pause") }
+                    if (actions.pause) {
+                        RowActionButton("Pause", { onPause(row.episodeId) }, ActionTint.NEUTRAL)
                     }
-                    if (row.actions.resume) {
-                        TextButton(onClick = { onResume(row.episodeId) }) { Text("Resume") }
+                    if (actions.resume) {
+                        RowActionButton("Resume", { onResume(row.episodeId) }, ActionTint.PRIMARY)
                     }
-                    if (row.actions.cancel) {
-                        TextButton(onClick = { onCancel(row.episodeId) }) { Text("Cancel") }
+                    if (actions.cancel) {
+                        RowActionButton("Cancel", { onCancel(row.episodeId) }, ActionTint.NEUTRAL)
                     }
-                    if (row.actions.retry) {
-                        TextButton(onClick = { onRetry(row.episodeId) }) { Text("Retry") }
-                    }
-                    if (row.actions.play) {
-                        TextButton(onClick = { onPlay(row.episodeId) }) { Text("Play") }
-                    }
-                }
-            }
-
-            // `Replace file` (DECISIONS 152): rendered OUTSIDE the §17.1 matrix
-            // and only for the one concept that owns a finished file. The
-            // matrix governs the five repository actions the mapper may
-            // enable; this is a confirmation FLOW, so it is not one of the
-            // mapper's flags and cannot change what that matrix asserts.
-            //
-            // The affordance only asks for the dialog — it performs no
-            // download, no deletion and no overwrite by itself.
-            if (row.concept == DownloadUserConcept.COMPLETED) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        onClick = { onReplaceFile(row.episodeId) },
-                        modifier = Modifier.testTag("replace_file_${row.episodeId}"),
-                    ) {
-                        Text("Replace file")
+                    if (actions.retry) {
+                        RowActionButton("Retry", { onRetry(row.episodeId) }, ActionTint.ERROR)
                     }
                 }
             }
         }
+
+        // §16.1: determinate only when the persisted total is known; otherwise
+        // in-flight rows get indeterminate styling and QUEUED rows get no bar.
+        // Mockup: `h-1.5` track surface-4, primary fill — tertiary fill while
+        // paused (mockup `bg-text-tertiary`).
+        val progressModifier = Modifier
+            .fillMaxWidth()
+            .padding(top = StitchSpacing.sm)
+            .height(6.dp)
+        val progressColor = if (row.concept == DownloadUserConcept.PAUSED) {
+            MaterialTheme.colorScheme.outline
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
+        when {
+            // Mockup parity: terminal rows (Completed/Failed/Cancelled) carry
+            // NO progress bar — the Completed chip and the error text are the
+            // terminal statement (downloads_main completed/failed rows).
+            isTerminal -> Unit
+
+            percent != null -> LinearProgressIndicator(
+                progress = { percent / 100f },
+                modifier = progressModifier,
+                color = progressColor,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                drawStopIndicator = {},
+            )
+
+            row.concept == DownloadUserConcept.DOWNLOADING ||
+                row.concept == DownloadUserConcept.ASSEMBLING -> LinearProgressIndicator(
+                modifier = progressModifier,
+                color = progressColor,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        }
+
+        // Split telemetry (mockup): progress facts left, live rate right in the
+        // info (cyan) colour. Speed/ETA render ONLY from non-null mapper output.
+        // Mockup parity: the FAILED row shows its error text only — no
+        // telemetry line — and the COMPLETED row's line is bytes-focused (the
+        // mockup renders "312 MB · <path>", never a redundant "100%" beside
+        // the Completed chip). The destination path is not part of the row UI
+        // state, so the real byte/segment facts render instead (disclosed).
+        val leftMetrics = buildList {
+            if (row.concept != DownloadUserConcept.FAILED) {
+                segmentsText(row)?.let { add(it) }
+                // SPEC §25: real bytes written. A row that has not written any
+                // shows nothing — never a fabricated "0 B".
+                if (row.downloadedBytes > 0) add(StringUtils.fmtBytes(row.downloadedBytes))
+                if (percent != null && !isTerminal) add("$percent%")
+                if (row.retryCount > 0) add("retries: ${row.retryCount}")
+            }
+        }
+        val rightMetrics = buildList {
+            if (row.concept != DownloadUserConcept.FAILED) {
+                DownloadRowMapper.formatSpeed(row.speedBps)?.let { add(it) }
+                DownloadRowMapper.formatEta(row.etaSeconds)?.let { add(it) }
+            }
+        }
+        if (leftMetrics.isNotEmpty() || rightMetrics.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = StitchSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (leftMetrics.isNotEmpty()) {
+                    TelemetrySmall(
+                        text = leftMetrics.joinToString(" · "),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (rightMetrics.isNotEmpty()) {
+                    TelemetrySmall(
+                        text = rightMetrics.joinToString(" · "),
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+        }
+
+        // §17.1 matrix: a control renders only when its flag is true, so Pause
+        // and Resume are mutually exclusive by construction. COMPLETED rows get
+        // the mockup footer (`border-t`, right-aligned `Replace file` + `Play`).
+        if (hasFooter) {
+            val divider = MaterialTheme.colorScheme.outlineVariant
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = StitchSpacing.sm)
+                    .drawBehind {
+                        val stroke = 1.dp.toPx()
+                        drawLine(
+                            color = divider,
+                            start = Offset(0f, stroke / 2f),
+                            end = Offset(size.width, stroke / 2f),
+                            strokeWidth = stroke,
+                        )
+                    },
+                horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (row.concept == DownloadUserConcept.COMPLETED) {
+                    // `Replace file` (DECISIONS 152): asks for the dialog only —
+                    // no download, no deletion, no overwrite by itself.
+                    StitchButton(
+                        text = "Replace file",
+                        onClick = { onReplaceFile(row.episodeId) },
+                        modifier = Modifier.testTag("replace_file_${row.episodeId}"),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                if (actions.play) {
+                    StitchButton(
+                        text = "Play",
+                        onClick = { onPlay(row.episodeId) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
     }
+}
+
+/** Row action tint variants (mockup: neutral surface / primary / error chip). */
+private enum class ActionTint { NEUTRAL, PRIMARY, ERROR }
+
+@Composable
+private fun RowActionButton(
+    text: String,
+    onClick: () -> Unit,
+    tint: ActionTint,
+) {
+    val (container, content) = when (tint) {
+        ActionTint.NEUTRAL ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurface
+        ActionTint.PRIMARY ->
+            MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+        ActionTint.ERROR ->
+            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+    }
+    StitchButton(
+        text = text,
+        onClick = onClick,
+        containerColor = container,
+        contentColor = content,
+        style = MaterialTheme.typography.labelMedium,
+    )
+}
+
+/** Mockup chip container/content per concept (info = our tertiary/cyan). */
+@Composable
+private fun conceptChipColors(concept: DownloadUserConcept): Pair<Color, Color> =
+    when (concept) {
+        DownloadUserConcept.DOWNLOADING ->
+            MaterialTheme.colorScheme.tertiaryContainer to
+                MaterialTheme.colorScheme.onTertiaryContainer
+
+        DownloadUserConcept.ASSEMBLING ->
+            MaterialTheme.colorScheme.primaryContainer to
+                MaterialTheme.colorScheme.onPrimaryContainer
+
+        DownloadUserConcept.COMPLETED ->
+            MaterialTheme.semantic.successContainer to MaterialTheme.semantic.success
+
+        DownloadUserConcept.FAILED ->
+            MaterialTheme.colorScheme.errorContainer to
+                MaterialTheme.colorScheme.onErrorContainer
+
+        DownloadUserConcept.QUEUED ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to
+                MaterialTheme.colorScheme.onSurfaceVariant
+
+        DownloadUserConcept.PAUSED ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to
+                MaterialTheme.colorScheme.onSurface
+
+        DownloadUserConcept.CANCELLED ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to
+                MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+/** Mockup chip glyph per concept, mapped to the approved icon set. */
+private fun conceptIcon(concept: DownloadUserConcept): ImageVector = when (concept) {
+    DownloadUserConcept.QUEUED -> StitchIcons.Clock
+    DownloadUserConcept.DOWNLOADING -> StitchIcons.Download
+    DownloadUserConcept.ASSEMBLING -> Icons.Filled.Build
+    DownloadUserConcept.COMPLETED -> Icons.Filled.CheckCircle
+    DownloadUserConcept.FAILED -> Icons.Filled.Warning
+    DownloadUserConcept.CANCELLED -> Icons.Filled.Close
+    DownloadUserConcept.PAUSED -> StitchIcons.Pause
 }
 
 /**
@@ -435,26 +880,105 @@ private fun episodeLabel(episodeNumber: Float, audioLabel: String? = null): Stri
     return listOfNotNull("Episode $label", audioLabel).joinToString(" · ")
 }
 
-/** §16/§21.3: an M3-styled concept chip whose TEXT is the state (never color alone). */
+// ---------------------------------------------------------------------------
+// Android Studio previews (audit Phase 4).
+//
+// Deterministic fixtures live in ui/preview/PreviewData.kt; these functions
+// are never called by the app. Open this file in Android Studio to render the
+// four filter states side by side.
+// ---------------------------------------------------------------------------
+
+@Preview(
+    name = "Downloads - empty",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
 @Composable
-private fun ConceptChip(label: String, announceOnChange: Boolean) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .then(
-                    if (announceOnChange) {
-                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                    } else {
-                        Modifier
-                    },
-                ),
+internal fun DownloadsEmptyPreview() {
+    PreviewScaffold {
+        DownloadsScreen(
+            uiState = previewDownloadsEmptyState(),
+            onCancel = {},
+            onRetry = {},
+            onPlay = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Downloads - active",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DownloadsActivePreview() {
+    PreviewScaffold {
+        DownloadsScreen(
+            uiState = previewDownloadsActiveState(),
+            onCancel = {},
+            onRetry = {},
+            onPlay = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Downloads - completed",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DownloadsCompletedPreview() {
+    PreviewScaffold {
+        DownloadsScreen(
+            uiState = previewDownloadsCompletedState(),
+            onCancel = {},
+            onRetry = {},
+            onPlay = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Downloads - failed",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DownloadsFailedPreview() {
+    PreviewScaffold {
+        DownloadsScreen(
+            uiState = previewDownloadsFailedState(),
+            onCancel = {},
+            onRetry = {},
+            onPlay = {},
+        )
+    }
+}
+
+// The `Replace file` confirmation sheet (DECISIONS 152): a completed row whose
+// target already exists on disk. It is a modal over the SAME populated state,
+// so the sheet preview reuses the completed rows rather than inventing a fifth
+// row shape.
+@Preview(
+    name = "Downloads - replace file sheet",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DownloadsReplacementSheetPreview() {
+    PreviewScaffold {
+        DownloadsScreen(
+            uiState = previewDownloadsCompletedState(),
+            onCancel = {},
+            onRetry = {},
+            onPlay = {},
+            replacementTarget = "preview-1-jpn",
         )
     }
 }
