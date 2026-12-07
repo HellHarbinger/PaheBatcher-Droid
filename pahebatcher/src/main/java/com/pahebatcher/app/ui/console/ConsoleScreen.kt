@@ -7,22 +7,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
 import com.pahebatcher.app.logging.LogEntry
+import com.pahebatcher.app.ui.common.StitchTopBar
+import com.pahebatcher.app.ui.preview.PreviewScaffold
+import com.pahebatcher.app.ui.preview.previewConsoleEmpty
+import com.pahebatcher.app.ui.preview.previewConsoleEntries
+import com.pahebatcher.app.ui.theme.telemetry
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -47,7 +46,6 @@ import java.util.Locale
  *
  * Pushed route: Up icon mirrors system back (§10.4).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConsoleScreen(
     entries: List<LogEntry>,
@@ -56,13 +54,9 @@ fun ConsoleScreen(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize().testTag("console_root")) {
-        TopAppBar(
-            title = { Text("Console") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            },
+        StitchTopBar(
+            title = "Console",
+            onBack = onBack,
             actions = {
                 TextButton(onClick = onClear) {
                     Text("Clear")
@@ -116,14 +110,14 @@ private fun ConsoleRow(entry: LogEntry) {
                 append(": ")
                 append(entry.message)
             },
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
+            // telemetry-sm (Roboto Mono, tnum) — the mockup's diagnostics rows.
+            style = MaterialTheme.telemetry.small,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (entry.throwable != null) {
             Text(
                 text = entry.throwable,
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.telemetry.small,
                 color = MaterialTheme.colorScheme.error,
             )
         }
@@ -135,3 +129,45 @@ private fun ConsoleRow(entry: LogEntry) {
 // static SimpleDateFormat (which is mutable and must not be shared across threads).
 private val TIME_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US).withZone(ZoneId.systemDefault())
+
+// ---------------------------------------------------------------------------
+// Android Studio previews (audit Phase 4).
+//
+// Deterministic fixtures live in ui/preview/PreviewData.kt; these functions
+// are never called by the app. Open this file in Android Studio to render the
+// empty and populated consoles side by side.
+// ---------------------------------------------------------------------------
+
+@Preview(
+    name = "Console - empty",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun ConsoleEmptyPreview() {
+    PreviewScaffold {
+        ConsoleScreen(
+            entries = previewConsoleEmpty(),
+            onBack = {},
+            onClear = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Console - entries",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun ConsoleEntriesPreview() {
+    PreviewScaffold {
+        ConsoleScreen(
+            entries = previewConsoleEntries(),
+            onBack = {},
+            onClear = {},
+        )
+    }
+}

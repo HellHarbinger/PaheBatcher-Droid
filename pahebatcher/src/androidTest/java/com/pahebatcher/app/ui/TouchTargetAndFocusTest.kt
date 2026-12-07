@@ -85,10 +85,11 @@ class TouchTargetAndFocusTest {
 
         // Decorative bottom-nav glyphs + leading search glyph carry NO
         // description → Home's CD set is exactly the icon-only ACTIONS' real
-        // strings (gear + the Phase 12C watchlist icon).
+        // strings (gear + the Phase 12C watchlist icon) plus the mockup search
+        // form's submit affordance ("Search AnimePahe" — Stitch aria-label).
         assertEquals(
             "Home first-use content descriptions (decorative icons must be absent)",
-            listOf("Settings", "Watchlist"),
+            listOf("Search AnimePahe", "Settings", "Watchlist"),
             composeRule.allContentDescriptions().sorted(),
         )
 
@@ -330,7 +331,7 @@ class TouchTargetAndFocusTest {
         composeRule.onNodeWithTag("home_root").assertHasClickAction()
         assertEquals(
             "Home restored with exactly its real descriptions after the pop",
-            listOf("Settings", "Watchlist"),
+            listOf("Search AnimePahe", "Settings", "Watchlist"),
             composeRule.allContentDescriptions().sorted(),
         )
         assertTrue(composeRule.allTexts().contains("PaheBatcher"))

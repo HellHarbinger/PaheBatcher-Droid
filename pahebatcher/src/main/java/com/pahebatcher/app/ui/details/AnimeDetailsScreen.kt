@@ -4,6 +4,10 @@ import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,28 +21,36 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +58,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,16 +67,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Preview
 import com.pahebatcher.app.domain.download.EnqueueOutcome
 import com.pahebatcher.app.domain.download.FailureCategory
 import com.pahebatcher.app.domain.model.AudioProbeState
@@ -74,7 +90,30 @@ import com.pahebatcher.app.domain.model.StreamInfo
 import com.pahebatcher.app.domain.util.EpisodePaging
 import com.pahebatcher.app.domain.util.StringUtils
 import com.pahebatcher.app.ui.common.OfflineBanner
+import com.pahebatcher.app.ui.common.PosterThumb
+import com.pahebatcher.app.ui.common.SkeletonLine
+import com.pahebatcher.app.ui.common.StatusChip
+import com.pahebatcher.app.ui.common.StitchButton
+import com.pahebatcher.app.ui.common.StitchCard
+import com.pahebatcher.app.ui.common.StitchChipButton
+import com.pahebatcher.app.ui.common.StitchIcons
+import com.pahebatcher.app.ui.common.StitchShape
+import com.pahebatcher.app.ui.common.StitchSpacing
+import com.pahebatcher.app.ui.common.StitchTopBar
+import com.pahebatcher.app.ui.common.SweepTrack
+import com.pahebatcher.app.ui.common.TelemetrySmall
+import com.pahebatcher.app.ui.common.TelemetryText
+import com.pahebatcher.app.ui.common.skeletonPulse
 import com.pahebatcher.app.ui.home.ErrorPanel
+import com.pahebatcher.app.ui.preview.PreviewScaffold
+import com.pahebatcher.app.ui.preview.previewBatchAudioOverrideState
+import com.pahebatcher.app.ui.preview.previewBatchSelectingState
+import com.pahebatcher.app.ui.preview.previewDetailsLoadedState
+import com.pahebatcher.app.ui.preview.previewDetailsLoadingState
+import com.pahebatcher.app.ui.preview.previewResolutionErrorState
+import com.pahebatcher.app.ui.preview.previewResolutionResolvedState
+import com.pahebatcher.app.ui.preview.previewResolutionResolvingState
+import com.pahebatcher.app.ui.theme.telemetry
 
 /**
  * Anime details destination — title + the real episode list.
@@ -137,10 +176,15 @@ fun AnimeDetailsScreen(
     onSelectEpisode: (EpisodeInfo) -> Unit,
     onRetryResolution: () -> Unit,
     onDownload: () -> Unit,
+    // First optional parameter (Compose `ModifierParameter` lint convention).
+    modifier: Modifier = Modifier,
     // direct HLS streaming of the already-resolved episode. Carries no
     // URL — the host derives the episode id and navigates with STREAM mode.
     onStream: () -> Unit = {},
-    modifier: Modifier = Modifier,
+    // Stitch overview bar: the bookmark affordance opens the watchlist
+    // surface (navigation only — there is no per-anime "saved" state to
+    // toggle from this screen, so it never fakes one).
+    onOpenWatchlist: () -> Unit = {},
     onToggleBatchMode: () -> Unit = {},
     onToggleBatchEpisode: (EpisodeInfo) -> Unit = {},
     onSelectAllEpisodes: () -> Unit = {},
@@ -269,36 +313,128 @@ fun AnimeDetailsScreen(
         if (uiState.batchMode) episodeListState.scrollToItem(0)
     }
 
+    // Stitch overview: the selection count lives on the contextual bar while
+    // batch mode is active (mockup `anime_details_batch_selection` header),
+    // so it is derived once here for the bar; the panel keeps the WHICH-numbers
+    // summary. The denominator is the same rule the panel documents (an
+    // eligible ordinal window when known, the rendered rows otherwise).
+    val batchSelectedCount = uiState.selectedNumbers.size
+    val batchTotalCount = eligibleOrdinalEnd(uiState)
+        ?: displayEpisodeRows(uiState).size
+    // The resolution panel occupies the bar's two-line contextual title
+    // (mockup `stream_resolution_audio`) exactly while one of its real
+    // branches is on screen — never in batch mode, which owns the bar itself.
+    val resolutionBar = uiState.selectedEpisode != null &&
+        !uiState.batchMode &&
+        (uiState.resolving ||
+            uiState.resolutionError != null ||
+            uiState.resolvedStream != null)
+    val resolutionEpisode = uiState.selectedEpisode
+
     Column(modifier = modifier.fillMaxSize().testTag("anime_details_root")) {
-        TopAppBar(
+        StitchTopBar(
             // Real title as soon as a scan resolves it; a generic screen name
-            // before that (never a fabricated anime name).
-            title = { Text(uiState.title ?: "Anime details") },
-            navigationIcon = {
-                IconButton(
-                    onClick = {
-                        if (uiState.batchRunning) onRequestLeaveBatch() else onBack()
-                    },
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
+            // before that (never a fabricated anime name). Batch selection and
+            // an active resolution replace it with their contextual titles.
+            title = when {
+                uiState.batchMode -> "Batch selection"
+                resolutionBar && resolutionEpisode != null ->
+                    "Episode ${resolutionEpisode.epStr} · Resolution"
+                else -> uiState.title ?: "Anime details"
+            },
+            subtitle = when {
+                uiState.batchMode ->
+                    "$batchSelectedCount of $batchTotalCount episode numbers selected"
+                resolutionBar -> uiState.title
+                else -> null
+            },
+            subtitleStyle = if (uiState.batchMode) {
+                // Mockup: the count is primary telemetry on the bar.
+                MaterialTheme.telemetry.small.copy(
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                MaterialTheme.typography.bodySmall.copy(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            // Mockup bars: title-md on the overview/progressive bar, title-sm
+            // on the two-line contextual bars (batch selection / resolution).
+            titleStyle = if (uiState.batchMode || resolutionBar) {
+                MaterialTheme.typography.titleSmall
+            } else {
+                MaterialTheme.typography.titleMedium
+            },
+            onBack = {
+                if (uiState.batchRunning) onRequestLeaveBatch() else onBack()
             },
             actions = {
-                // the only entry into batch selection. Its label is the
-                // CURRENT mode, so the control never lies about what a tap does.
-                IconButton(
-                    onClick = onToggleBatchMode,
-                    enabled = uiState.episodes.isNotEmpty() && !uiState.batchRunning,
-                    modifier = Modifier.testTag("anime_details_batch_toggle"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.List,
-                        contentDescription = if (uiState.batchMode) {
-                            "Exit episode selection"
-                        } else {
-                            "Select episodes"
-                        },
+                if (uiState.loading) {
+                    // Mockup progressive bar: the honest in-flight label that
+                    // replaces the idle actions while the catalogue refreshes.
+                    Text(
+                        text = "Updating",
+                        style = MaterialTheme.telemetry.small,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier
+                            .padding(horizontal = StitchSpacing.sm)
+                            .testTag("anime_details_updating"),
                     )
+                } else if (uiState.batchMode) {
+                    // The SAME toggle action, advertised by the mockup's close
+                    // glyph while selection mode owns the bar.
+                    IconButton(
+                        onClick = onToggleBatchMode,
+                        enabled = uiState.episodes.isNotEmpty() &&
+                            !uiState.batchRunning,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("anime_details_batch_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Exit episode selection",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = onClearBatchSelection,
+                        enabled = !uiState.batchRunning && batchSelectedCount > 0,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("anime_details_batch_clear"),
+                    ) { Text(text = "Clear") }
+                } else {
+                    // the only entry into batch selection. Its label is the
+                    // CURRENT mode, so the control never lies about what a tap
+                    // does (the mockup's "Batch select" action below shares
+                    // this callback — one action, two honest entry points).
+                    IconButton(
+                        onClick = onToggleBatchMode,
+                        enabled = uiState.episodes.isNotEmpty() &&
+                            !uiState.batchRunning,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("anime_details_batch_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.List,
+                            contentDescription = "Select episodes",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // Overview bar bookmark — navigation to the watchlist
+                    // surface (no per-anime saved state is fabricated here).
+                    IconButton(
+                        onClick = onOpenWatchlist,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = StitchIcons.Bookmark,
+                            contentDescription = "Open watchlist",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             },
         )
@@ -307,6 +443,32 @@ fun AnimeDetailsScreen(
         // scan/resolution are guarded in the ViewModel; this is the indication.
         if (uiState.offline) {
             OfflineBanner()
+        }
+
+        // ------------------------------------------------------------------
+        // Stitch overview hero — poster slot + real title + the source's own
+        // episode count, then the two mockup actions over EXISTING callbacks
+        // (batch mode / first-episode selection). The mockup's synopsis,
+        // native title, year, score and genre chips have no field in
+        // [AnimeDetailsUiState] and are never fabricated (AGENTS §5).
+        //
+        // The mockup's BATCH screen starts at the controls panel (no hero), so
+        // selection mode — which owns the contextual bar — owns the content
+        // top too, and the mockup's PROGRESSIVE screen keeps the hero but drops
+        // its action row while the catalogue refreshes.
+        // ------------------------------------------------------------------
+        val heroTitle = uiState.title
+        if (heroTitle != null && !uiState.batchMode) {
+            DetailsHero(
+                title = heroTitle,
+                episodeTotal = uiState.apiTotal,
+                showActions = !uiState.loading,
+                batchEnabled = uiState.episodes.isNotEmpty() &&
+                    !uiState.batchRunning,
+                firstEpisode = rows.firstOrNull(),
+                onToggleBatch = onToggleBatchMode,
+                onStreamFirst = onSelectEpisode,
+            )
         }
 
         // 11.5E-3: the resolution panel exists ONLY while an episode is selected
@@ -373,26 +535,54 @@ fun AnimeDetailsScreen(
                 onRetry = onRetry,
             )
 
-            uiState.loading -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+            uiState.loading -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(
+                        horizontal = StitchSpacing.lg,
+                        vertical = StitchSpacing.lg,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(StitchSpacing.lg),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(modifier = Modifier.testTag("anime_details_loading"))
-                    // Post-audio slice: the OBSERVED scan progress — session
-                    // position and the server's own page totals — shown only
-                    // when the repository actually reported some. Before that
-                    // (and on a cache hit, which reports none) the spinner
-                    // stands alone exactly as it did before.
-                    uiState.scanProgress?.let { progress ->
-                        Text(
+                // Mockup stage banner — ONLY the repository's own observed
+                // progress (session/page counts). Before any observation the
+                // banner does not exist and the spinner stands alone, exactly
+                // as the honest-state contract requires.
+                uiState.scanProgress?.let { progress ->
+                    StitchCard(
+                        containerColor =
+                            MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentPadding = PaddingValues(
+                            horizontal = StitchSpacing.md,
+                            vertical = StitchSpacing.sm,
+                        ),
+                    ) {
+                        TelemetrySmall(
                             text = progress.describe(),
-                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline,
                             modifier = Modifier
-                                .padding(top = 12.dp)
                                 .testTag("anime_details_scan_progress"),
                         )
+                        Spacer(modifier = Modifier.height(StitchSpacing.xs))
+                        SweepTrack()
                     }
+                }
+                // Mockup stable skeletons for the rows still to arrive —
+                // placeholders only, never fake episode text. They sit directly
+                // under the stage banner (the mockup's order); the honest
+                // spinner then fills the space the list has not earned yet.
+                DetailsSkeletonRow()
+                DetailsSkeletonRow()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.testTag("anime_details_loading"),
+                    )
                 }
             }
 
@@ -448,7 +638,6 @@ fun AnimeDetailsScreen(
                         BatchPanel(
                             uiState = uiState,
                             onSelectAll = onSelectAllEpisodes,
-                            onClear = onClearBatchSelection,
                             onSelectRange = onSelectEpisodeRange,
                             onRequestOrdinalRange = onRequestEpisodeRange,
                             onSelectLatest = onSelectLatestEpisodes,
@@ -456,6 +645,44 @@ fun AnimeDetailsScreen(
                             onStartPage = onStartPageBatch,
                             onCancel = onCancelBatch,
                         )
+                    }
+                }
+
+                // Design refinement: a clear section heading over the rows
+                // (design-system section title — Space Grotesk 16/22), so the
+                // list gains hierarchy above the first episode row; it also
+                // doubles as the breathing room between the batch controls and
+                // the list (mockup: heading → rows gap). The mockup's right-hand
+                // pagination telemetry shares the pager's own honest string.
+                item {
+                    val headerPages = appPageCountOf(uiState)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = StitchSpacing.lg,
+                                end = StitchSpacing.lg,
+                                top = StitchSpacing.sm,
+                                bottom = StitchSpacing.xs,
+                            ),
+                    ) {
+                        Text(
+                            text = "Episodes",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (headerPages != null) {
+                            TelemetrySmall(
+                                text = pageTelemetryText(
+                                    page = uiState.currentPage,
+                                    lastPage = headerPages,
+                                    total = uiState.apiTotal,
+                                ),
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
 
@@ -511,6 +738,9 @@ fun AnimeDetailsScreen(
         AlertDialog(
             onDismissRequest = onStayInBatch,
             modifier = Modifier.testTag("anime_details_leave_batch_dialog"),
+            // Design system dialog styling (16dp radius, surface2 fill).
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Leave batch?") },
             text = {
                 Column {
@@ -571,21 +801,56 @@ private fun ResolutionPanel(
     val episode = uiState.selectedEpisode ?: return
 
     when {
-        uiState.resolving -> ResolutionCard(modifier = modifier) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+        uiState.resolving -> ResolutionCard(
+            modifier = modifier,
+            // Mockup's ACTIVE stage card wears the tertiary hairline instead
+            // of the plain divider.
+            borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f),
+        ) {
+            Column(
                 modifier = Modifier
-                    .padding(16.dp)
+                    .fillMaxWidth()
+                    .padding(StitchSpacing.lg)
                     .testTag("anime_details_resolution_resolving"),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                )
-                Spacer(modifier = Modifier.width(12.dp))
+                // Mockup stage header: the probe glyph (the core icon set has
+                // no `travel_explore`, so the approved `refresh` substitution
+                // stands in), the honest stage name and the REAL telemetry for
+                // this episode — never a fabricated resolution/quality claim.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                    )
+                    Spacer(modifier = Modifier.width(StitchSpacing.sm))
+                    Column {
+                        Text(
+                            text = "Preparing episode",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        TelemetrySmall(
+                            text = listOfNotNull(
+                                "Ep. ${episode.epStr}",
+                                episode.audio.takeIf { it.isNotBlank() }
+                                    ?.uppercase(),
+                            ).joinToString(" · "),
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(StitchSpacing.md))
+                // Calm indeterminate sweep — no fabricated percentage.
+                SweepTrack(height = 4.dp)
+                Spacer(modifier = Modifier.height(StitchSpacing.md))
                 Text(
+                    // Pinned honest state: exactly one resolution stage exists
+                    // for this screen, so the mockup's four-stage list is not
+                    // invented around it (AGENTS §5).
                     text = "Resolving stream for Episode ${episode.epStr}…",
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
@@ -597,6 +862,9 @@ private fun ResolutionPanel(
                 ErrorPanel(
                     message = uiState.resolutionError,
                     onRetry = onRetry,
+                    // asCard = false: this branch already sits inside
+                    // ResolutionCard (no nested cards).
+                    asCard = false,
                 )
             }
         }
@@ -624,13 +892,19 @@ private fun ResolutionPanel(
 @Composable
 private fun ResolutionCard(
     modifier: Modifier = Modifier,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     content: @Composable () -> Unit,
 ) {
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs)
             .testTag("anime_details_resolution_panel"),
+        shape = StitchShape.lg,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),
@@ -664,47 +938,61 @@ private fun ResolvedStreamPanel(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .padding(12.dp)
+            .fillMaxWidth()
+            .padding(StitchSpacing.lg)
             .testTag("anime_details_resolution_success"),
     ) {
-        Text(
-            text = "Stream resolved",
-            style = MaterialTheme.typography.titleSmall,
-        )
-        Text(
-            text = "Episode ${episode.epStr}",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        if (stream.title.isNotBlank()) {
-            Text(
-                text = stream.title,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+        // Mockup resolved header: the state line + the episode identity, with
+        // the honest "resolved" glyph on the right.
+        Row(verticalAlignment = Alignment.Top) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Stream resolved",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "Episode ${episode.epStr}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = StitchSpacing.xs),
+                )
+                if (stream.title.isNotBlank()) {
+                    Text(
+                        text = stream.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val meta = listOfNotNull(
+                    stream.audio.takeIf { it.isNotBlank() },
+                    stream.fansub.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(StitchSpacing.sm))
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
             )
         }
-        val meta = listOfNotNull(
-            stream.audio.takeIf { it.isNotBlank() },
-            stream.fansub.takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
-        if (meta.isNotBlank()) {
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Spacer(modifier = Modifier.height(StitchSpacing.sm))
         // The slice's terminal output: the real playlist URL the resolver produced.
-        Text(
+        TelemetryText(
             text = stream.url,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.outline,
+            style = MaterialTheme.telemetry.small,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp).testTag("anime_details_stream_url"),
+            modifier = Modifier.testTag("anime_details_stream_url"),
         )
 
         // Slice B: the repository's verdict is rendered verbatim. A non-null
@@ -719,52 +1007,97 @@ private fun ResolvedStreamPanel(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .padding(top = 8.dp)
+                    .padding(top = StitchSpacing.sm)
                     .testTag("anime_details_download_notice"),
             )
-        } else {
-            if (enqueueError != null) {
-                Text(
-                    text = enqueueError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .padding(top = 8.dp)
-                        .testTag("anime_details_download_error"),
-                )
-            }
-            Button(
-                onClick = onDownload,
-                // Never re-entrant: the hand-off is one repository call chain.
-                enabled = !enqueuing,
+        } else if (enqueueError != null) {
+            Text(
+                text = enqueueError,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
                 modifier = Modifier
-                    .padding(top = 8.dp)
-                    .testTag("anime_details_download"),
-            ) {
-                if (enqueuing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = "Queueing…")
-                } else {
-                    Text(text = if (enqueueError == null) "Download" else "Retry download")
-                }
-            }
+                    .padding(top = StitchSpacing.sm)
+                    .testTag("anime_details_download_error"),
+            )
         }
 
-        // direct HLS streaming of the SAME resolved episode. The
-        // callback carries nothing but the episode id — the player re-resolves
-        // just-in-time and rebuilds every header itself (§3.3), so this control
-        // never hands a URL, a StreamInfo or any credential to navigation.
-        Button(
-            onClick = onStream,
+        // Mockup action grid: Stream (secondary) + Download (primary), side by
+        // side. The callback carries nothing but the episode id — the player
+        // re-resolves just-in-time and rebuilds every header itself (§3.3), so
+        // the Stream control never hands a URL, a StreamInfo or any credential
+        // to navigation.
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .padding(top = 8.dp)
-                .testTag("anime_details_stream"),
+                .fillMaxWidth()
+                .padding(top = StitchSpacing.md),
         ) {
-            Text(text = "Stream")
+            Button(
+                onClick = onStream,
+                shape = StitchShape.sm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(
+                    horizontal = StitchSpacing.md,
+                    vertical = StitchSpacing.sm,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("anime_details_stream"),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                )
+                Spacer(modifier = Modifier.width(StitchSpacing.xs))
+                Text(text = "Stream", maxLines = 1)
+            }
+            if (enqueueOutcome == null) {
+                Button(
+                    onClick = onDownload,
+                    // Never re-entrant: the hand-off is one repository call chain.
+                    enabled = !enqueuing,
+                    shape = StitchShape.sm,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(
+                        horizontal = StitchSpacing.md,
+                        vertical = StitchSpacing.sm,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("anime_details_download"),
+                ) {
+                    if (enqueuing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(StitchSpacing.xs))
+                        Text(text = "Queueing…", maxLines = 1)
+                    } else {
+                        Icon(
+                            imageVector = StitchIcons.Download,
+                            contentDescription = null,
+                        )
+                        Spacer(modifier = Modifier.width(StitchSpacing.xs))
+                        Text(
+                            text = if (enqueueError == null) {
+                                "Download"
+                            } else {
+                                "Retry download"
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -815,7 +1148,7 @@ private fun EpisodeRow(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs)
             .selectable(
                 selected = selected,
                 role = if (batchMode) Role.Checkbox else Role.Button,
@@ -824,34 +1157,83 @@ private fun EpisodeRow(
             // On the SAME node as the `selected` semantics, so tests can assert
             // which row is selected without depending on text merging.
             .testTag("anime_details_episode"),
-        // Unselected rows keep the default Card colours; the selected row is
-        // highlighted so the current selection is visible state, not a hint.
-        colors = if (selected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-        } else {
-            CardDefaults.cardColors()
-        },
+        shape = StitchShape.sm,
+        // Unselected rows sit on the mockup's row surface; a selected row is
+        // highlighted so the current selection is visible state, never a hint.
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+        ),
+        border = BorderStroke(
+            1.dp,
+            if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(
+                start = if (batchMode) StitchSpacing.xs else StitchSpacing.md,
+                end = StitchSpacing.xs,
+                top = StitchSpacing.sm,
+                bottom = StitchSpacing.sm,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+        ) {
             if (batchMode) {
                 // Display-only: the parent row IS the toggle (one action, one
                 // target), so a tap can never fire twice.
                 Checkbox(
                     checked = selected,
                     onCheckedChange = null,
-                    modifier = Modifier.padding(start = 12.dp),
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = MaterialTheme.colorScheme.primary,
+                    ),
                 )
             }
-            Column(modifier = Modifier.padding(if (batchMode) 8.dp else 12.dp)) {
+            // Mockup `w-16 h-10 rounded-xs bg-surface-3 border border-divider`
+            // number tile.
+            Box(
+                modifier = Modifier
+                    .size(width = 64.dp, height = 40.dp)
+                    .clip(StitchShape.xs)
+                    .background(
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        StitchShape.xs,
+                    )
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant,
+                        StitchShape.xs,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                TelemetryText(
+                    text = episode.epStr,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Episode ${episode.epStr}",
                     style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (episode.title.isNotBlank()) {
                     Text(
                         text = episode.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -863,7 +1245,20 @@ private fun EpisodeRow(
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // Spec §15/§113: an explicit per-episode override carries its
+                // own badge — only ever when the number really HAS one.
+                if (overrideAudio != null) {
+                    Spacer(modifier = Modifier.height(StitchSpacing.xs))
+                    StatusChip(
+                        label = "Override",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f),
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
                 // Option C: only a genuinely multi-variant number gets the
@@ -876,13 +1271,23 @@ private fun EpisodeRow(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 4.dp, top = 4.dp),
+                            // Breathing room between the row's metadata and its
+                            // action cluster (design refinement).
+                            .padding(top = StitchSpacing.xs),
                     ) {
                         Text(
                             text = "Audio: " + effective.uppercase() +
                                 (if (overrideAudio != null) " · override" else ""),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            // Design refinement: an explicit per-episode override
+                            // must be tellable at a glance — it switches to the
+                            // secondary accent; the plain effective value stays
+                            // on the secondary TEXT token (contrast ≥ its role).
+                            color = if (overrideAudio != null) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             // The effective audio is the value execution will
                             // actually request — it must be visible, not implied.
                             modifier = Modifier.testTag("anime_details_episode_audio"),
@@ -929,6 +1334,29 @@ private fun EpisodeRow(
                                 }
                             }
                         }
+                    }
+                }
+            }
+            // Mockup trailing action: a 48dp target around a 36dp primary
+            // play circle. It runs the SAME existing selection callback the row
+            // itself runs (resolve → stream), so it adds no capability — only
+            // the explicit affordance the mockup shows on every row. Batch mode
+            // has no tile (the mockup's batch rows carry a checkbox instead).
+            if (!batchMode) {
+                IconButton(onClick = onSelect) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Play episode ${episode.epStr}",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
@@ -1011,15 +1439,34 @@ private fun PageBar(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs)
                 .testTag("anime_details_page_bar"),
         ) {
+            // Mockup pagination: a `rounded-xs` pill on the row surface, wrapped
+            // in the button's own ≥48dp target.
             OutlinedButton(
                 onClick = { onGoToPage(page - 1) },
                 enabled = controlsEnabled && page > 1,
+                shape = StitchShape.xs,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    disabledContentColor = MaterialTheme.colorScheme.outline,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(
+                    horizontal = StitchSpacing.sm,
+                    vertical = StitchSpacing.xs,
+                ),
                 modifier = Modifier.testTag("anime_details_page_prev"),
-            ) { Text(text = "Prev") }
-            Spacer(modifier = Modifier.width(8.dp))
+            ) {
+                Text(
+                    text = "Prev",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            Spacer(modifier = Modifier.width(StitchSpacing.xs))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
@@ -1038,56 +1485,105 @@ private fun PageBar(
                         Text(
                             text = "…",
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 4.dp),
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(horizontal = StitchSpacing.xs),
                         )
                     }
                     previous = number
                     if (number == page) {
-                        // The current page is visibly identified by the filled
-                        // button, and clicking it is a no-op (already there).
+                        // The current page is the mockup's filled primary tile;
+                        // clicking it is a no-op (already there).
                         Button(
                             onClick = {},
                             enabled = controlsEnabled,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            shape = StitchShape.xs,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor =
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                                disabledContentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(0.dp),
                             modifier = Modifier
-                                .padding(horizontal = 1.dp)
+                                .size(48.dp)
                                 .testTag("anime_details_page_current"),
-                        ) { Text(text = "$number") }
+                        ) {
+                            Text(
+                                text = "$number",
+                                style = MaterialTheme.telemetry.small,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
                     } else {
                         OutlinedButton(
                             onClick = { onGoToPage(number) },
                             enabled = controlsEnabled,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            shape = StitchShape.xs,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                disabledContainerColor =
+                                    MaterialTheme.colorScheme.surfaceVariant,
+                                disabledContentColor = MaterialTheme.colorScheme.outline,
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            contentPadding = PaddingValues(0.dp),
                             modifier = Modifier
-                                .padding(horizontal = 1.dp)
+                                .size(48.dp)
                                 .testTag("anime_details_page_number_$number"),
-                        ) { Text(text = "$number") }
+                        ) {
+                            Text(
+                                text = "$number",
+                                style = MaterialTheme.telemetry.small,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(StitchSpacing.xs))
             if (loading) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(modifier = Modifier.width(8.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(modifier = Modifier.width(StitchSpacing.xs))
             }
             OutlinedButton(
                 onClick = { onGoToPage(page + 1) },
                 enabled = controlsEnabled && page < lastPage,
+                shape = StitchShape.xs,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    disabledContentColor = MaterialTheme.colorScheme.outline,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(
+                    horizontal = StitchSpacing.sm,
+                    vertical = StitchSpacing.xs,
+                ),
                 modifier = Modifier.testTag("anime_details_page_next"),
-            ) { Text(text = "Next") }
+            ) {
+                Text(
+                    text = "Next",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
         }
         Text(
-            // The total is only ever the SOURCE's own number. An unknown total
-            // is stated as unknown — never filled in with a derived figure, and
-            // never confused with a real zero.
-            text = if (total != null) {
-                "Page $page of $lastPage · $total episodes"
-            } else {
-                "Page $page of $lastPage · total unknown"
-            },
-            style = MaterialTheme.typography.bodyMedium,
+            // The total is only ever the SOURCE's own number, through the ONE
+            // honest pagination string the Episodes header also renders.
+            text = pageTelemetryText(page, lastPage, total),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
             modifier = Modifier
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = StitchSpacing.lg)
                 .testTag("anime_details_page_indicator"),
         )
         // Go-to-page earns its permanently-pinned space only when a page is
@@ -1133,6 +1629,7 @@ private fun PageBar(
                         }
                     },
                     enabled = controlsEnabled,
+                    shape = StitchShape.sm,
                     modifier = Modifier.testTag("anime_details_page_go"),
                 ) { Text(text = "Go") }
             }
@@ -1242,7 +1739,6 @@ internal fun pageNumberButtonBudget(
 private fun BatchPanel(
     uiState: AnimeDetailsUiState,
     onSelectAll: () -> Unit,
-    onClear: () -> Unit,
     onSelectRange: (String) -> Unit,
     onRequestOrdinalRange: (Int, Int) -> Unit,
     onSelectLatest: (Int) -> Unit,
@@ -1290,75 +1786,20 @@ private fun BatchPanel(
     // primary CTA without losing either workflow. Any other selection (a
     // subset, or a cross-page set) still shows both.
     val selectionIsExactlyThePage = selected > 0 && uiState.selectedNumbers == onPageNumbers
-    // Option C (DECISIONS 143): the denominator is the number of rows the
-    // CURRENT context offers — every selectable number, one row each. A number
-    // the context does not carry is not part of this batch at all, so it is
-    // never counted as a "missing" selection.
-    //
-    // Lazy-loading slice: with an ELIGIBLE window known, that window is the
-    // denominator (a range can legitimately select 100 episodes while only one
-    // page of them is on screen, and "100 of 30" would be a lie). Without one,
-    // it falls back to the rendered rows exactly as before.
-    val total = eligibleOrdinalEnd(uiState)
-        ?: displayEpisodeRows(uiState).size
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs)
             .testTag("anime_details_batch_panel"),
+        shape = StitchShape.md,
+        // Mockup `bg-surface-1 border border-divider rounded-md p-md`.
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = "Batch download",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = "$selected of $total episode numbers selected",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 4.dp).testTag("anime_details_batch_count"),
-            )
-            // SPEC §22 — "a clear selection summary before downloading". The
-            // count alone cannot show WHICH numbers a multi-page row-tap
-            // accumulation holds (selection survives paging), so the selected
-            // numbers are named here, sorted and range-collapsed. An empty
-            // selection adds nothing extra.
-            if (selected > 0) {
-                Text(
-                    text = "Selected: " + compactSelectedNumbers(uiState.selectedNumbers),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .testTag("anime_details_batch_selection_summary"),
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 8.dp),
-            ) {
-                // "Select all" is a SELECTION action (SPEC §22 "all episodes"),
-                // never a download: it fills the eligible window (up to 100
-                // ordinals, or a whole ≤100-episode title across its app pages)
-                // so the user can prune and then press "Download selected".
-                // Relabelled from the bare "All" so its selection-only role
-                // cannot be read as a download and is not confused with
-                // "Download this page" (which queues the current page in one
-                // step).
-                OutlinedButton(
-                    onClick = onSelectAll,
-                    enabled = !uiState.batchRunning,
-                    modifier = Modifier.testTag("anime_details_batch_all"),
-                ) { Text(text = "Select all") }
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = onClear,
-                    enabled = !uiState.batchRunning && selected > 0,
-                    modifier = Modifier.testTag("anime_details_batch_clear"),
-                ) { Text(text = "Clear") }
-            }
-
+        Column(modifier = Modifier.padding(StitchSpacing.md)) {
             // Consolidated range control (Phase 12 UX correction). The panel
             // previously ALSO carried an expression field ("Range e.g. 1-12",
             // `selectEpisodeRange`) beside this ordinal selector, duplicating the
@@ -1374,10 +1815,11 @@ private fun BatchPanel(
             // range far down a 1000-episode title fetch only the two or three
             // pages it spans. It validates (≤ 100, in bounds, known total) and
             // fetches in the ViewModel; rejections render as `batchError` below
-            // without touching the current selection.
+            // without touching the current selection. Mockup order: the From/To
+            // block opens the panel.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = StitchSpacing.xs),
             ) {
                 OutlinedTextField(
                     value = rangeFromText,
@@ -1390,7 +1832,7 @@ private fun BatchPanel(
                         .weight(1f)
                         .testTag("anime_details_batch_ordinal_from"),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(StitchSpacing.sm))
                 OutlinedTextField(
                     value = rangeToText,
                     onValueChange = { rangeToText = it },
@@ -1402,7 +1844,7 @@ private fun BatchPanel(
                         .weight(1f)
                         .testTag("anime_details_batch_ordinal_to"),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(StitchSpacing.sm))
                 OutlinedButton(
                     onClick = {
                         val from = rangeFrom
@@ -1424,6 +1866,14 @@ private fun BatchPanel(
                         }
                     },
                     enabled = ordinalRangeEnabled,
+                    shape = StitchShape.sm,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.outline,
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.testTag("anime_details_batch_ordinal_apply"),
                 ) { Text(text = "Range") }
             }
@@ -1439,18 +1889,67 @@ private fun BatchPanel(
                     "Episode positions 1-100 · unloaded pages are fetched automatically"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier
-                    .padding(top = 4.dp)
+                    .padding(top = StitchSpacing.xs)
                     .testTag("anime_details_batch_ordinal_help"),
             )
+
+            // Mockup quick-select chip row. Only the chip the app REALLY has is
+            // rendered: "Select page" and the "Latest 10/25" presets have no
+            // distinct action here (the page has its own CTA below and the
+            // Latest entry takes an arbitrary N), so they are omitted rather
+            // than faked (AGENTS §5). "Select all" is a SELECTION action
+            // (SPEC §22 "all episodes"), never a download — it fills the
+            // eligible window (up to the batch ceiling, or a whole
+            // ≤100-episode title across its app pages) so the user can prune
+            // and then press "Download selected".
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = StitchSpacing.sm),
+            ) {
+                OutlinedButton(
+                    onClick = onSelectAll,
+                    enabled = !uiState.batchRunning,
+                    shape = StitchShape.full,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.outline,
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(
+                        horizontal = StitchSpacing.md,
+                        vertical = StitchSpacing.xs,
+                    ),
+                    modifier = Modifier.testTag("anime_details_batch_all"),
+                ) { Text(text = "Select all", style = MaterialTheme.typography.labelMedium) }
+            }
+
+            // SPEC §22 — "a clear selection summary before downloading". The
+            // count alone (which the contextual bar carries while batch mode is
+            // active) cannot show WHICH numbers a multi-page row-tap
+            // accumulation holds (selection survives paging), so the selected
+            // numbers are named here, sorted and range-collapsed. An empty
+            // selection adds nothing extra.
+            if (selected > 0) {
+                Text(
+                    text = "Selected: " + compactSelectedNumbers(uiState.selectedNumbers),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(top = StitchSpacing.xs)
+                        .testTag("anime_details_batch_selection_summary"),
+                )
+            }
 
             // SPEC §22 — "newest N". Same selection set, same parser; only the
             // entry is new. Disabled while a batch runs (like every other
             // selection control) and while the entry cannot yield n >= 1.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = StitchSpacing.sm),
             ) {
                 OutlinedTextField(
                     value = latestText,
@@ -1463,13 +1962,30 @@ private fun BatchPanel(
                         .weight(1f)
                         .testTag("anime_details_batch_latest"),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(StitchSpacing.sm))
                 OutlinedButton(
                     onClick = { latestN?.let(onSelectLatest) },
                     enabled = latestEnabled,
+                    shape = StitchShape.sm,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.outline,
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.testTag("anime_details_batch_latest_apply"),
                 ) { Text(text = "Latest") }
             }
+
+            // Mockup's ceiling notice — the REAL batch ceiling of the execution
+            // path (`EpisodePaging.MAX_BATCH_EPISODES`), never a made-up number.
+            Text(
+                text = "Max ${EpisodePaging.MAX_BATCH_EPISODES} / batch",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(top = StitchSpacing.sm),
+            )
 
             if (uiState.batchRunning) {
                 Row(
@@ -1487,6 +2003,7 @@ private fun BatchPanel(
                 }
                 OutlinedButton(
                     onClick = onCancel,
+                    shape = StitchShape.sm,
                     modifier = Modifier.padding(top = 8.dp).testTag("anime_details_batch_cancel"),
                 ) { Text(text = "Stop batch") }
             } else {
@@ -1532,6 +2049,7 @@ private fun BatchPanel(
                 Button(
                     onClick = onStartPage,
                     enabled = !uiState.batchRunning && onPage > 0,
+                    shape = StitchShape.sm,
                     modifier = Modifier.padding(top = 8.dp).testTag("anime_details_batch_page_download"),
                 ) {
                     Text(
@@ -1543,6 +2061,7 @@ private fun BatchPanel(
                     Button(
                         onClick = onStart,
                         enabled = selected > 0,
+                        shape = StitchShape.sm,
                         modifier = Modifier.padding(top = 8.dp).testTag("anime_details_batch_download"),
                     ) {
                         Text(text = "Download selected ($selected)")
@@ -1679,7 +2198,8 @@ private fun AudioProbeStatus(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = StitchSpacing.lg)
+            .padding(top = StitchSpacing.xs, bottom = StitchSpacing.sm)
             .testTag("anime_details_probe_status"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1690,11 +2210,12 @@ private fun AudioProbeStatus(
                         .testTag("anime_details_probe_running"),
                     strokeWidth = 2.dp,
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(StitchSpacing.sm))
             }
             Text(
                 text = if (probing) PROBE_RUNNING_MESSAGE else probeStatusMessage(state),
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.testTag("anime_details_probe_message"),
             )
         }
@@ -1704,7 +2225,10 @@ private fun AudioProbeStatus(
                 enabled = enabled,
                 modifier = Modifier.testTag("anime_details_probe_retry"),
             ) {
-                Text(text = "Retry audio check")
+                Text(
+                    text = "Retry audio check",
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
         }
     }
@@ -1736,30 +2260,404 @@ private fun AudioContextSelector(
     modifier: Modifier = Modifier,
 ) {
     if (audios.isEmpty()) return
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = StitchSpacing.lg)
             .testTag("anime_details_audio_selector"),
     ) {
-        Text(
-            text = "Audio",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(end = 8.dp),
+        // Mockup overview strip: `border-y border-divider py-xs` with the
+        // label/helper block left and the variant chips right.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant),
         )
-        audios.forEach { audio ->
-            FilterChip(
-                selected = audio == selectedAudio,
-                onClick = { onSelect(audio) },
-                enabled = enabled,
-                label = { Text(text = audio.uppercase()) },
-                modifier = Modifier
-                    .padding(end = 8.dp)
-                    .height(48.dp)
-                    .semantics { contentDescription = "Audio $audio" }
-                    .testTag("anime_details_audio_chip_$audio"),
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = StitchSpacing.xs),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Audio variant",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Fixed per episode at resolve time",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+            Spacer(modifier = Modifier.width(StitchSpacing.sm))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                audios.forEach { audio ->
+                    StitchChipButton(
+                        text = audio.uppercase(),
+                        onClick = { onSelect(audio) },
+                        selected = audio == selectedAudio,
+                        enabled = enabled,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .padding(end = StitchSpacing.xs)
+                            .semantics { contentDescription = "Audio $audio" },
+                        testTag = "anime_details_audio_chip_$audio",
+                    )
+                }
+            }
         }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+    }
+}
+
+/**
+ * The ONE honest pagination string — shared by the pager's pinned indicator
+ * and by the Episodes header's right-hand telemetry (the mockup's position),
+ * so the two surfaces can never disagree about the page they describe.
+ *
+ * The total is only ever the SOURCE's own number; an unknown total is stated
+ * as unknown, never filled in with a derived figure and never confused with a
+ * real zero.
+ */
+internal fun pageTelemetryText(page: Int, lastPage: Int, total: Int?): String =
+    if (total != null) {
+        "Page $page of $lastPage · $total episodes"
+    } else {
+        "Page $page of $lastPage · total unknown"
+    }
+
+/**
+ * Stitch overview hero — the compact editorial block of
+ * `anime_details_overview`: the poster slot, the real title and the source's
+ * own episode count, then the two mockup actions over EXISTING callbacks
+ * (batch selection / first-episode selection).
+ *
+ * The mockup's synopsis, native title, year, score and genre chips have no
+ * field in [AnimeDetailsUiState] and are never fabricated (AGENTS §5).
+ *
+ * The headline repeats the top bar's title VISUALLY (exactly as the mockup
+ * does) but carries no semantics of its own, so assistive tech reads the
+ * title once and the pinned single-node text contract holds.
+ */
+@Composable
+private fun DetailsHero(
+    title: String,
+    episodeTotal: Int?,
+    showActions: Boolean,
+    batchEnabled: Boolean,
+    firstEpisode: EpisodeInfo?,
+    onToggleBatch: () -> Unit,
+    onStreamFirst: (EpisodeInfo) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = StitchSpacing.lg,
+                    vertical = StitchSpacing.md,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+        ) {
+            // Honest monogram slot: no image loader exists and none may be
+            // added (SPEC §15/§32), so the poster is the title's initial.
+            PosterThumb(
+                title = title,
+                width = 112.dp,
+                height = 160.dp,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clearAndSetSemantics { },
+                )
+                if (episodeTotal != null) {
+                    Spacer(modifier = Modifier.height(StitchSpacing.xs))
+                    TelemetrySmall(
+                        text = "· $episodeTotal episodes",
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (showActions) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = StitchSpacing.lg, end = StitchSpacing.lg)
+                    .padding(bottom = StitchSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
+            ) {
+                StitchButton(
+                    text = "Batch select",
+                    onClick = onToggleBatch,
+                    enabled = batchEnabled,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.List,
+                            contentDescription = null,
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                // Honest label: the stream action names the episode it really
+                // starts, and it does not exist when the listing offers none.
+                if (firstEpisode != null) {
+                    StitchButton(
+                        text = "Stream Ep. ${firstEpisode.epStr}",
+                        onClick = { onStreamFirst(firstEpisode) },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Progressive-loading placeholder row — the mockup's stable skeleton geometry
+ * (tile + three bars) with NO text at all, so a pending scan can never be
+ * mistaken for a loaded listing (and the pinned "no Episode 1 while loading"
+ * contract holds by construction).
+ */
+@Composable
+private fun DetailsSkeletonRow() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // Same pulse semantics as Home's search skeleton (audit L-10):
+            // the shared `.animate-skeleton` treatment, static under reduced
+            // motion, applied to the whole placeholder row.
+            .skeletonPulse()
+            .padding(horizontal = StitchSpacing.lg, vertical = StitchSpacing.xs)
+            // Render-only handle for StitchMotionTest's pulse assertions.
+            .testTag("anime_details_skeleton"),
+        horizontalArrangement = Arrangement.spacedBy(StitchSpacing.md),
+    ) {
+        SkeletonLine(width = 64.dp, height = 40.dp)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = StitchSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
+        ) {
+            SkeletonLine(width = 96.dp, height = 14.dp)
+            SkeletonLine(width = 160.dp, height = 12.dp)
+            SkeletonLine(width = 72.dp, height = 12.dp)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Android Studio previews (audit Phase 4).
+//
+// Deterministic fixtures live in ui/preview/PreviewData.kt; these functions
+// are never called by the app. Open this file in Android Studio to render the
+// three catalogue states, the three batch-selection states and the three
+// resolution stages side by side.
+//
+// Batch and Resolution are previewed as the PANELS they are: both are private
+// composables of this file, and previewing them directly keeps each state
+// legible instead of burying it under a full screen of episode rows.
+// ---------------------------------------------------------------------------
+
+@Preview(
+    name = "Details - overview",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DetailsOverviewPreview() {
+    PreviewScaffold {
+        AnimeDetailsScreen(
+            uiState = previewDetailsLoadedState(),
+            onBack = {},
+            onRetry = {},
+            onSelectEpisode = {},
+            onRetryResolution = {},
+            onDownload = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Details - loading",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DetailsLoadingPreview() {
+    PreviewScaffold {
+        AnimeDetailsScreen(
+            uiState = previewDetailsLoadingState(),
+            onBack = {},
+            onRetry = {},
+            onSelectEpisode = {},
+            onRetryResolution = {},
+            onDownload = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Details - resolved stream",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DetailsResolvedStreamPreview() {
+    PreviewScaffold {
+        AnimeDetailsScreen(
+            uiState = previewResolutionResolvedState(),
+            onBack = {},
+            onRetry = {},
+            onSelectEpisode = {},
+            onRetryResolution = {},
+            onDownload = {},
+        )
+    }
+}
+
+// --- Batch selection -------------------------------------------------------
+
+@Preview(
+    name = "Batch - default selection",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun BatchDefaultSelectionPreview() {
+    PreviewScaffold {
+        AnimeDetailsScreen(
+            uiState = previewDetailsLoadedState().copy(batchMode = true),
+            onBack = {},
+            onRetry = {},
+            onSelectEpisode = {},
+            onRetryResolution = {},
+            onDownload = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Batch - selected episodes",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun BatchSelectedEpisodesPreview() {
+    PreviewScaffold {
+        AnimeDetailsScreen(
+            uiState = previewBatchSelectingState(),
+            onBack = {},
+            onRetry = {},
+            onSelectEpisode = {},
+            onRetryResolution = {},
+            onDownload = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Batch - overridden audio",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun BatchOverriddenAudioPreview() {
+    PreviewScaffold {
+        AnimeDetailsScreen(
+            uiState = previewBatchAudioOverrideState(),
+            onBack = {},
+            onRetry = {},
+            onSelectEpisode = {},
+            onRetryResolution = {},
+            onDownload = {},
+        )
+    }
+}
+
+// --- Stream resolution (panel only) ---------------------------------------
+
+@Preview(
+    name = "Resolution - resolving",
+    showBackground = true,
+    widthDp = 411,
+)
+@Composable
+internal fun ResolutionResolvingPreview() {
+    PreviewScaffold {
+        ResolutionPanel(
+            uiState = previewResolutionResolvingState(),
+            onRetry = {},
+            onDownload = {},
+            onStream = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Resolution - resolved",
+    showBackground = true,
+    widthDp = 411,
+)
+@Composable
+internal fun ResolutionResolvedPreview() {
+    PreviewScaffold {
+        ResolutionPanel(
+            uiState = previewResolutionResolvedState(),
+            onRetry = {},
+            onDownload = {},
+            onStream = {},
+        )
+    }
+}
+
+@Preview(
+    name = "Resolution - failed",
+    showBackground = true,
+    widthDp = 411,
+)
+@Composable
+internal fun ResolutionFailedPreview() {
+    PreviewScaffold {
+        ResolutionPanel(
+            uiState = previewResolutionErrorState(),
+            onRetry = {},
+            onDownload = {},
+            onStream = {},
+        )
     }
 }

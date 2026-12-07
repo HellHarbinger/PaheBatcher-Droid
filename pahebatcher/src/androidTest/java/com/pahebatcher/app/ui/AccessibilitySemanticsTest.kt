@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -232,8 +233,9 @@ class AccessibilitySemanticsTest {
         )
 
         // §21.3: state is TEXT, never color alone — all four chip labels exist.
+        // G4 T: chips adopt the mockup's capitalisation ("Downloading" etc.).
         val texts = composeRule.allTexts()
-        listOf("downloading", "completed", "failed", "cancelled").forEach { label ->
+        listOf("Downloading", "Completed", "Failed", "Cancelled").forEach { label ->
             assertTrue("chip text '$label' must exist: $texts", texts.contains(label))
         }
 
@@ -245,7 +247,7 @@ class AccessibilitySemanticsTest {
         }.sorted()
         assertEquals(
             "only terminal transitions announce (never progress ticks)",
-            listOf("cancelled", "completed", "failed"),
+            listOf("Cancelled", "Completed", "Failed"),
             liveTexts,
         )
         liveNodes.forEach { node ->
@@ -259,7 +261,7 @@ class AccessibilitySemanticsTest {
         // The in-flight chip exists but must NOT announce.
         val downloadingNodes = allNodes.filter { node ->
             node.config.contains(SemanticsProperties.Text) &&
-                node.config[SemanticsProperties.Text].any { it.text == "downloading" }
+                node.config[SemanticsProperties.Text].any { it.text == "Downloading" }
         }
         assertTrue("downloading chip text node exists", downloadingNodes.isNotEmpty())
         downloadingNodes.forEach { node ->
@@ -270,15 +272,16 @@ class AccessibilitySemanticsTest {
         }
 
         // §21.1 + DECISIONS 110 (supersedes the Phase 11 "zero content
-        // descriptions" snapshot): the Sessions top-bar entry is Downloads'
-        // ONLY icon-only control, and §21.1/Decision 55 REQUIRE a real-string
-        // content description on it. Exact-set equality proves both halves of
-        // the contract — the icon-only action IS labeled ("Sessions"), and
-        // nothing else exposes a redundant or unlabeled description (row
+        // descriptions" snapshot): the Sessions top-bar entry and the mockup's
+        // settings gear are Downloads' ONLY icon-only controls, and
+        // §21.1/Decision 55 REQUIRE a real-string content description on each.
+        // Exact-set equality proves both halves of the contract — both
+        // icon-only actions ARE labeled ("Sessions", "Settings"), and nothing
+        // else exposes a redundant or unlabeled description (row
         // Cancel/Retry/Play remain text-labeled).
         assertEquals(
-            "Downloads exposes exactly the labeled icon-only action (Sessions)",
-            listOf("Sessions"),
+            "Downloads exposes exactly the labeled icon-only actions (Sessions, Settings)",
+            listOf("Sessions", "Settings"),
             composeRule.allContentDescriptions().sorted(),
         )
         composeRule
@@ -303,8 +306,11 @@ class AccessibilitySemanticsTest {
             ),
         )
 
-        // Unmerged tree = raw layout order (title → episode → chip → progress
-        // → metrics → action, the §16.1/§21.7 row sequence).
+        // Unmerged tree = raw layout order (chip → episode → title → action →
+        // progress → metrics — the §21.7 row sequence re-asserted against the
+        // Stitch mockup row layout, where the chip+meta header leads and the
+        // actions sit in the header above the progress bar. TalkBack still
+        // reads in visual order, which is what §21.7 pins).
         val nodes = composeRule
             .onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = true)
             .fetchSemanticsNodes()
@@ -321,27 +327,29 @@ class AccessibilitySemanticsTest {
             node.config.contains(SemanticsProperties.Text) &&
                 node.config[SemanticsProperties.Text].any { it.text.startsWith(prefix) }
 
-        val titleIdx = nodes.indexOfFirst { hasText(it, "Traversal Anime") }
+        // G4 T: mockup row = chip+meta → episode line (h2) → anime title (sub)
+        // → header actions → progress → split telemetry.
+        val chipIdx = nodes.indexOfFirst { hasText(it, "Downloading") }
         val episodeIdx = nodes.indexOfFirst { hasTextStartingWith(it, "Episode 7") }
-        val chipIdx = nodes.indexOfFirst { hasText(it, "downloading") }
+        val titleIdx = nodes.indexOfFirst { hasText(it, "Traversal Anime") }
+        val actionIdx = nodes.indexOfFirst { hasText(it, "Cancel") }
         val progressIdx = nodes.indexOfFirst {
             it.config.contains(SemanticsProperties.ProgressBarRangeInfo)
         }
         val metricsIdx = nodes.indexOfFirst { hasText(it, "42/100 segments · 42%") }
-        val actionIdx = nodes.indexOfFirst { hasText(it, "Cancel") }
 
         val order = mapOf(
-            "title" to titleIdx,
-            "episode" to episodeIdx,
             "chip" to chipIdx,
+            "episode" to episodeIdx,
+            "title" to titleIdx,
+            "action" to actionIdx,
             "progress" to progressIdx,
             "metrics" to metricsIdx,
-            "action" to actionIdx,
         )
         assertTrue("all row elements exist in the traversal: $order", order.values.all { it >= 0 })
-        val sequence = listOf(titleIdx, episodeIdx, chipIdx, progressIdx, metricsIdx, actionIdx)
+        val sequence = listOf(chipIdx, episodeIdx, titleIdx, actionIdx, progressIdx, metricsIdx)
         assertEquals(
-            "traversal order must be title → episode → chip → progress → metrics → action " +
+            "traversal order must be chip → episode → title → action → progress → metrics " +
                 "($order)",
             sequence,
             sequence.sorted(),
@@ -369,13 +377,20 @@ class AccessibilitySemanticsTest {
 
         val expectedTexts = listOf(
             "PaheBatcher",
-            "Search animepahe, pick episodes, download and watch them.",
-            "Search anime titles…",
-            "Videos are saved to Movies/<anime title>/",
+            "ANIMEPAHE CLIENT",
+            "Discover, select, and batch-download anime.",
+            "Search the catalogue, inspect episode lists and audio variants, and " +
+                "queue up to 100 episodes in the background.",
+            "Search anime title...",
+            "QUICK ROUTES",
+            "Watchlist",
+            "Track anime URLs and check for new episodes",
+            "Download & storage settings",
+            "1080p default · Movies/<title>/ · Wi-Fi preferences",
             "No downloads yet — downloads you start will appear here.",
         )
         assertEquals(
-            "the §12 composition survives font scale 2.0 unchanged",
+            "the first-launch composition survives font scale 2.0 unchanged",
             expectedTexts.sorted(),
             composeRule.allTexts().sorted(),
         )
@@ -415,7 +430,8 @@ class AccessibilitySemanticsTest {
         val visibleTexts = listOf(
             LONG_TITLE,
             "Episode 7 · Japanese",
-            "downloading",
+            // G4 T: chips adopt the mockup's capitalisation.
+            "Downloading",
             "42/100 segments · 42%",
             "Cancel",
             "Downloads",
@@ -470,6 +486,26 @@ class AccessibilitySemanticsTest {
             // node — each "geometry" check would measure that same root box
             // against itself instead of the real text layout box.
             val interaction = composeRule.onNodeWithText(text, useUnmergedTree = true)
+            // The Stitch Home composition scrolls once the doubled font scale
+            // exceeds one screen, so a label BELOW the fold must be brought
+            // into view first — and let a node that CANNOT be scrolled into
+            // view fail the test (audit L-6: the former runCatching swallowed
+            // exactly that regression). Fixed chrome (the top bar) has no
+            // scrollable ancestor and, when already fully inside the root,
+            // needs no scroll at all: scrolling is attempted only where the
+            // geometry proves it is required, never wrapped in a catch. The
+            // geometry assertions stay scroll-invariant: a scroll offset
+            // shifts every layout box by the same amount, so "inside the
+            // root" and the pairwise disjointness check below are unaffected.
+            val before = interaction.fetchSemanticsNode().boundsInRoot
+            val fullyInsideRoot =
+                before.top >= rootBounds.top - 1f &&
+                    before.left >= rootBounds.left - 1f &&
+                    before.bottom <= rootBounds.bottom + 1f &&
+                    before.right <= rootBounds.right + 1f
+            if (!fullyInsideRoot) {
+                interaction.performScrollTo()
+            }
             interaction.assertIsDisplayed()
             val rect = interaction.fetchSemanticsNode().boundsInRoot
             assertTrue(

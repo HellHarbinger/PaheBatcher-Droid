@@ -2299,4 +2299,56 @@ Scope boundary (documented, not hidden): the progress flusher (`updateProgress`,
 - [x] **Final validation**: full unit (debug+release) + full instrumentation (**663/1F/0E/3S** - only the documented 54.6 pager case) + lint (27/30) + artifacts + floors + `git diff --check` clean + full diff reviewed (5 files, +231/-13, all in scope).
 - [x] **Honest exclusions**: Snyk CLI present but unauthenticated - NOT RUN; `connectedDebugAndroidTest` used despite ANDROID_TESTING_AND_RELEASE §5.4/§7 (documented deviation, DECISIONS 170/LIMITATIONS 54.9 precedent); PR #13 not merged; no dependency version changes of any kind.
 
+
+---
+
+## Stitch UI Parity Refactor (branch `ui-stitch-parity`, 2026-12-02) - COMPLETE
+
+**Status**: COMPLETED (DECISIONS 172; gap matrix records G1-G9; PARITY.md additive section; all changes uncommitted in the working tree by design)
+
+**Goal**: screen-by-screen native Compose reimplementation of every finalized Stitch OLED mockup while preserving the existing architecture, navigation contracts and feature behavior.
+
+**Deliverables**:
+- [x] **G1 design-system foundation**: shared Stitch component library, tonal ramps, core-only icon policy, OLED surface/typography verification (`Theme.kt`/`Color.kt` already mapped at baseline `f93631f`).
+- [x] **G2 Home** (first use / results / loading / error / empty): hero, search bar, quick routes, poster result cards, sweep + skeletons, error card, empty card - 34/0 instrumented.
+- [x] **G3 Anime Details + batch selection + progressive loading + stream resolution** (4 mockups): contextual bars, hero, audio strip, episode rows, PageBar, batch panel, scan banner, resolution stages - 97/0.
+- [x] **G4 Downloads main + empty + replace sheet**: filter tabs, row cards with telemetry, footer actions, modal replace bottom sheet, empty card - 24/0 + round-2 fidelity fixes re-verified.
+- [x] **G5 Watchlist + Sessions + offline banner + session-refresh dialog**: mockup rows, check-now chip, session cards, H1 dialog, offline copy - 54/0 + navigation 21/0.
+- [x] **G6 Player**: always-visible header, stage card, seek rail, transport controls, subtitle header control - 74/0, 45% scrim pixel-verified.
+- [x] **G7 Settings + Console**: grouped cards, uppercase section labels, segmented controls, chip groups, -/+ steppers (one write per press preserved), Console top bar - 64/0 with one disclosed 6-string header adaptation.
+- [x] **G8 residual dialogs + shared error panels + a11y sweep**: sessions/relink dialog design-system contract, `ErrorPanel` and `LoadErrorContent` failure cards (no default M3 pill button left) - 112/0, a11y suites green.
+- [x] **G9 final audit**: full compile + assembleDebug, unit 1248/0, full instrumented 663 tests (only 2 transient live-backend Phase17 search failures, both green on isolated re-run), screenshot sweep covering every screen and major state (`g3_*`..`g9_*`), `git status`/`git diff --stat` audit (19 modified + 24 new files, all UI/test/assets), docs updated. No commit, no push.
+
+**Evidence**: `ui_stitch_gap_matrix.md` (715+ lines, G1-G9 records with per-gap test totals and disclosures); DECISIONS 172; final implementation report sections A-I.
+
+[Back to Index](README.md)
+
+---
+
+## Audit Follow-up Pass: M-1 + L-1..L-10, Previews, Data Audit (branch `ui-stitch-parity`, 2026-12-07) - COMPLETE
+
+**Status**: COMPLETED (DECISIONS 173; PARITY.md additive section; all changes uncommitted in the working tree pending the single authorized commit)
+
+**Goal**: close every follow-up finding from the UI implementation audit (M-1, L-1..L-10), make every reconstructed screen renderable as an Android Studio `@Preview` (Phase 4), document field-level data utilization (Phase 5), and run the Phase 6-8 verification battery.
+
+**Deliverables**:
+- [x] **M-1**: disabled Watchlist "Check now" chip (`StitchTonal.TextDisabled`) + pixel test `theCheckNowChipRendersAVisuallyDistinctDisabledState`.
+- [x] **L-1**: doc footprint counts verified correct in every persisted record (DECISIONS 172 / ROADMAP G9 / PARITY); the audit's temp `g9_record.md` no longer exists on disk (session temp cleaned) and its counts were re-derived from `git status` - all match.
+- [x] **L-2**: all four batch CTAs on `StitchShape.sm`.
+- [x] **L-3**: adaptive `SectionLabel` wrap + `longSectionHeadersStayFullyVisibleAtTheLargestFontScale` (real `TextLayoutResult`, `hasVisualOverflow` must stay false).
+- [x] **L-4**: two constrained-height tests (home + settings at 411x400dp) proving below-fold scroll reachability.
+- [x] **L-5**: five targeted lint warnings removed; `lintDebug` 0 errors / 28 findings (baseline 30), no new findings in touched files.
+- [x] **L-6**: `runCatching` removed from the scroll assertion; geometry-gated scroll (fixed chrome never scrolled, below-fold nodes must scroll or the test fails).
+- [x] **L-7**: token use-or-remove - `TextDisabled` consumed (M-1), `TextTertiary`/`StitchSpacing.section`/`StitchShape.xl` reserved + documented, `StitchIcons.Minus` removed.
+- [x] **L-8**: palette ownership documented in `Color.kt` + `StitchPaletteDriftTest` pinning the overlapping hex pairs (option 2).
+- [x] **L-9**: reduce-motion gating - async `ANIMATOR_DURATION_SCALE` read + `ContentObserver`; no animation clock created when motion is reduced; `StitchMotionTest` (6 tests) proves both directions.
+- [x] **L-10**: shared skeleton - Details loading rows use the same `Modifier.skeletonPulse()` as Home, asserted by the motion tests.
+- [x] **Phase 4 previews**: 35 `@Preview` functions across 11 files, `ui/preview/PreviewData.kt` + `PreviewScaffold.kt` fixtures, `SessionRefreshPrompt` extracted verbatim; `PreviewRenderTest` composes all 34 on device, asserts opaque pixels and captures 34 PNGs (34/34 green). IDE rendering not claimed (no GUI automation); PNG evidence in session temp `preview_pngs/pb_previewdocs`.
+- [x] **Phase 7 catch**: the replacement-sheet PNG initially captured the wrong window root (pixel-identical to the completed screen) - fixed with a render-only `replace_file_sheet` tag; the re-captured 996x339 image shows the full "Replace exported file?" card.
+- [x] **Phase 5**: `docs/UI_DATA_UTILIZATION_AUDIT.md` - endpoint-by-endpoint matrix (~93 rows, A-F), 0 P0, 4 P1 recommendations, P2/P3 rows; analysis only, no API/ViewModel/DI/navigation change.
+- [x] **Phase 6 verification**: compile + assembleDebug green; final unit 1249/0/0; final lint 0 errors/28 findings (baseline 30, targeted rules absent); targeted on-device battery 165/165; final full instrumented run 707 tests / 2 failures / 3 skips - both failures are live-backend Phase17 search-blocked tests (`got 0` titles) that passed on isolated re-run (`OK (2 tests)`, documented DECISIONS 171 precedent); 3 documented skips.
+- [x] **Phase 8 scope audit**: 24 modified + 29 untracked at HEAD `f93631f`; no production references to `ui.preview` fixtures outside `@Preview` blocks; no dependency/endpoint/navigation changes; Stitch reference untouched; docs updated (DECISIONS 173, PARITY, ROADMAP).
+
+**Evidence**: DECISIONS 173; PARITY 2026-12-07 additive section; `docs/UI_DATA_UTILIZATION_AUDIT.md`; 34 preview PNGs; final implementation report sections A-J.
+
 [Back to Index](README.md)

@@ -1289,4 +1289,37 @@ Pending user decisions are enumerated in DECISIONS 159.5 — nothing was silentl
 
 Device runs for this round (2026-10-23): 43 + 134 + 95 + 26 + 1 + 1 = 300 tests passing across six runs; JVM Debug 114 classes / 1,236 tests and Release 113 / 1,231, all 0 failures, 0 errors, 0 skipped (fresh rerun 2026-10-23); lintDebug + lintRelease 0 errors, 0 fatal (fresh rerun 2026-10-23). Push readiness, public-release security and release signing are separate gates assessed in their own rounds - deliberately NOT merged into this parity addition.
 
+
+---
+
+### 2026-12-02 - Stitch UI parity refactor (branch `ui-stitch-parity`, DECISIONS 172) - additive
+
+| Behaviour | Python reference | Android implementation | Status | Evidence |
+|---|---|---|---|---|
+| UI-only refactor: every screen restyled to the Stitch OLED mockups with zero behavior change | (n/a - presentation layer) | 11 UI files restructured + new `Stitch.kt` / `StitchIcons.kt` / `StitchTonal.kt` + 21 drawables; ViewModels, repositories, DB, workers, navigation routes, DI and persistence untouched (`git status` shows only UI + test files) | IMPLEMENTED AND VERIFIED | unit 1248/0/0; full instrumented 663 tests (2 transient live-backend Phase17 search failures, green on isolated re-run); per-phase suites G2-G8 all green |
+| Settings rows, keys and persistence unchanged under the new composition | (same config keys as before) | same `SettingsScreen` signature/launchers/ON_RESUME refresh; same 18 `settings_row` inventory (Show Console OFF); same persisted values and clamps | VERIFIED | SettingsContentTest 3/0 (6 section-header strings adapted to UPPER CASE per `SectionLabel` - disclosed), SettingsPersistenceTest 7/0, SettingsOutputLocationTest 7/0, Phase13ResponsiveTest 12/0 |
+| Accessibility contracts preserved across every restyled screen | (n/a) | exact content-description sets, 48dp touch targets, double-font-scale compositions, traversal order intent all intact (downloads row order re-asserted to the mockup layout - disclosed) | VERIFIED | AccessibilitySemanticsTest 6/0, TouchTargetAndFocusTest 5/0, HomeFirstUseSemanticsTest 2/0, NavigationTest 8/0 |
+| Download/streaming/player behavior unchanged while visuals were rebuilt | same download + playback semantics | same ViewModels and engines; only composition, styling and UI-only state presentation changed | VERIFIED | full instrumented run (worker/repository/player/session suites green: PlayerLifecycleTest 8/0, SessionRefreshPromptDialogTest 2/0, SessionsScreenTest 19/0, AnimeDetailsScreenTest 46/0) |
+
+No row above changes any earlier row; this section is purely additive. The refactor changed presentation only: no Python-parity behaviour, no business rule and no data path was touched.
+
+[Back to Index](README.md)
+
+---
+
+### 2026-12-07 - Audit follow-up pass (M-1, L-1..L-10) + previews + data audit (branch `ui-stitch-parity`, DECISIONS 173) - additive
+
+| Behaviour | Python reference | Android implementation | Status | Evidence |
+|---|---|---|---|---|
+| The Watchlist "Check now" chip communicates its disabled state visually instead of looking enabled while inert | (n/a - presentation) | disabled chip uses `StitchTonal.TextDisabled`; the enabled path and every check-flow behaviour unchanged | IMPLEMENTED AND VERIFIED | `WatchlistScreenTest.theCheckNowChipRendersAVisuallyDistinctDisabledState` (pixel separation) + suite green |
+| Reduced motion removes animation work rather than merely hiding it | (n/a) | `SweepTrack`/`skeletonPulse` create no `rememberInfiniteTransition` when `ANIMATOR_DURATION_SCALE` disables motion; a `ContentObserver` keeps the flag live | VERIFIED | `StitchMotionTest` 6/0 - manual-clock frame captures prove motion in both directions |
+| Home and Details share ONE skeleton treatment | (n/a) | Details loading rows call the same `Modifier.skeletonPulse()` as Home's search skeleton | VERIFIED | `StitchMotionTest` details-pulse pair (pulse + static-under-reduced-motion); `DetailsLoadingPreview` render |
+| Section headers never ellipsise at the largest font scale | (n/a) | `SectionLabel` wraps; layout read back from the real `TextLayoutResult` | VERIFIED | `Phase13ResponsiveTest.longSectionHeadersStayFullyVisibleAtTheLargestFontScale` |
+| Root-screen content stays reachable at a constrained ~400dp height | (n/a) | scroll-into-view for below-fold sections; fixed chrome correctly not scrolled | VERIFIED | `Phase13ResponsiveTest.homeContentStaysReachableAtConstrainedHeight` + `settingsContentStaysReachableAtConstrainedHeight` |
+| Every reconstructed screen is renderable as an Android Studio `@Preview` with deterministic fixtures | (n/a - tooling) | 35 `@Preview` functions across 11 files (34 `internal`); fixtures in `ui/preview/PreviewData.kt` (`example.invalid` URLs, `Preview`-prefixed error strings); shared `PreviewScaffold`; `SessionRefreshPrompt` extracted verbatim for previewability | IMPLEMENTED AND VERIFIED - compile + on-device render (IDE rendering not claimed, no GUI automation available) | `PreviewRenderTest` 34/34 (compose -> forced draw -> opaque-pixel assertion -> PNG); 34 PNGs in session temp `preview_pngs/pb_previewdocs`, incl. the 996x339 replace-sheet card capture |
+| Field-level data utilization from AnimePahe endpoints and local stores to every screen is documented with prioritized recommendations | same four endpoints / same parser whitelists as the Python reference (unchanged) | `docs/UI_DATA_UTILIZATION_AUDIT.md`: ~93 field rows (classes A-F), 0 P0, 4 P1 proposals (poster/status/synopsis/Watchlist quality+audio), P2/P3 rows; analysis only | DOCUMENTED - no code change | `docs/UI_DATA_UTILIZATION_AUDIT.md` |
+| This pass touched no parsing, business rule, DB, navigation route, endpoint or dependency | (unchanged) | working tree = UI + tests + docs only; production code references `ui.preview` fixtures only inside `@Preview` blocks (grep-verified) | VERIFIED | scope audit recorded in DECISIONS 173 |
+
+No row above changes any earlier row; this section is purely additive. Python parity is untouched: no parser, repository, worker or persistence behaviour changed in this pass.
+
 [Back to Index](README.md)

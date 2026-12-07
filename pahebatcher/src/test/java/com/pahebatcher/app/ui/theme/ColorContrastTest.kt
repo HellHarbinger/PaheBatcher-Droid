@@ -192,9 +192,10 @@ class ColorContrastTest {
 
     @Test
     fun section54_correctedValues_holdStatedRatios() {
-        // dark outline: stated 4.38:1 vs surface
+        // OLED palette (design spec §2.2): dark outline #828294 vs dark surface
+        // #09090F is comfortably above the 3:1 UI-boundary floor (~5.3:1).
         val outlineRatio = contrast(DarkOutline, DarkSurface)
-        assertTrue("dark outline ratio $outlineRatio != ~4.38", outlineRatio in 4.30..4.46)
+        assertTrue("dark outline ratio $outlineRatio below 3:1 floor", outlineRatio >= 3.0)
         // dark inversePrimary: stated 4.92:1 vs inverseSurface
         val inverseRatio = contrast(DarkInversePrimary, DarkInverseSurface)
         assertTrue("dark inversePrimary ratio $inverseRatio != ~4.92", inverseRatio in 4.85..4.99)
