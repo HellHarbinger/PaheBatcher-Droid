@@ -120,6 +120,175 @@ class AnimePaheParserTest {
         assertEquals("Bad year", results[1]["title"])
     }
 
+    // ========== R-1/R-2: poster + status whitelist ==========
+
+    @Test
+    fun `parseSearchResults reads poster and status when the source sends them`() {
+        val json = """
+            {
+                "data": [
+                    {
+                        "session": "s1",
+                        "title": "Test Anime",
+                        "type": "TV",
+                        "year": 2024,
+                        "episodes": 12,
+                        "score": "8.5",
+                        "poster": "https://i.animepahe.pw/uploads/posters/93a/abc123.webp",
+                        "status": "Currently Airing"
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val results = AnimePaheParser.parseSearchResults(json)
+        assertEquals(1, results.size)
+        assertEquals(
+            "poster passes through byte-for-byte",
+            "https://i.animepahe.pw/uploads/posters/93a/abc123.webp",
+            results[0]["poster"],
+        )
+        assertEquals("Currently Airing", results[0]["status"])
+    }
+
+    @Test
+    fun `parseSearchResults defaults missing poster and status to blank, never invents one`() {
+        val json = """
+            {"data": [{"session": "s1", "title": "No Meta"}]}
+        """.trimIndent()
+
+        val results = AnimePaheParser.parseSearchResults(json)
+        assertEquals("", results[0]["poster"])
+        assertEquals("", results[0]["status"])
+    }
+
+    @Test
+    fun `parseSearchResults treats typed-wrong poster and status as blank`() {
+        val json = """
+            {"data": [{"session": "s1", "title": "Odd", "poster": 42, "status": {"v": 1}}]}
+        """.trimIndent()
+
+        val results = AnimePaheParser.parseSearchResults(json)
+        assertEquals("a non-string poster degrades to blank", "", results[0]["poster"])
+        assertEquals("a non-string status degrades to blank", "", results[0]["status"])
+        assertEquals("the row itself survives", "Odd", results[0]["title"])
+    }
+
+    // ========== R-3: extractSynopsis ==========
+
+    @Test
+    fun `extractSynopsis reads the meta description carrier`() {
+        val html = """
+            <html><head>
+            <meta name="description" content="A boy discovers a hidden world.">
+            </head><body></body></html>
+        """.trimIndent()
+
+        assertEquals(
+            "A boy discovers a hidden world.",
+            AnimePaheParser.extractSynopsis(html),
+        )
+    }
+
+    @Test
+    fun `extractSynopsis falls back to og_description when meta description is absent`() {
+        val html = """
+            <html><head>
+            <meta property="og:description" content="An open-graph only synopsis.">
+            </head><body></body></html>
+        """.trimIndent()
+
+        assertEquals("An open-graph only synopsis.", AnimePaheParser.extractSynopsis(html))
+    }
+
+    @Test
+    fun `extractSynopsis falls back to JSON-LD when both meta tags are absent`() {
+        val html = """
+            <html><head>
+            <script type="application/ld+json">
+            {"@type": "TVSeries", "name": "X", "description": "A JSON-LD synopsis."}
+            </script>
+            </head><body></body></html>
+        """.trimIndent()
+
+        assertEquals("A JSON-LD synopsis.", AnimePaheParser.extractSynopsis(html))
+    }
+
+    @Test
+    fun `extractSynopsis reads the description of the first object in a JSON-LD graph`() {
+        val html = """
+            <html><head>
+            <script type="application/ld+json">
+            {"@context": "https://schema.org", "@graph": [
+                {"@type": "WebSite", "name": "Site"},
+                {"@type": "TVSeries", "description": "Graph synopsis."}
+            ]}
+            </script>
+            </head><body></body></html>
+        """.trimIndent()
+
+        assertEquals("Graph synopsis.", AnimePaheParser.extractSynopsis(html))
+    }
+
+    @Test
+    fun `extractSynopsis prefers the meta description carrier over og and JSON-LD`() {
+        val html = """
+            <html><head>
+            <meta name="description" content="First choice.">
+            <meta property="og:description" content="Second choice.">
+            <script type="application/ld+json">{"description": "Third choice."}</script>
+            </head><body></body></html>
+        """.trimIndent()
+
+        assertEquals("First choice.", AnimePaheParser.extractSynopsis(html))
+    }
+
+    @Test
+    fun `extractSynopsis decodes HTML entities and strips residual tags`() {
+        val html = """
+            <html><head>
+            <meta name="description" content="Tom &amp; Jerry&#39;s &lt;b&gt;bold&lt;/b&gt; ride&#8212;now&#x2014;in&nbsp;HD">
+            </head><body></body></html>
+        """.trimIndent()
+
+        // `&amp;`→&, `&#39;`→', tags stripped (as spaces), `&#8212;`/`&#x2014;`
+        // → em dash, `&nbsp;`→space, whitespace collapsed.
+        assertEquals(
+            "Tom & Jerry's bold ride—now—in HD",
+            AnimePaheParser.extractSynopsis(html),
+        )
+    }
+
+    @Test
+    fun `extractSynopsis returns null when no carrier exists — never an empty string`() {
+        assertEquals(null, AnimePaheParser.extractSynopsis("<html><body><h1>Title</h1></body></html>"))
+        assertEquals(null, AnimePaheParser.extractSynopsis(""))
+    }
+
+    @Test
+    fun `extractSynopsis skips a blank carrier and falls through to the next one`() {
+        val html = """
+            <html><head>
+            <meta name="description" content="   ">
+            <meta property="og:description" content="The usable one.">
+            </head><body></body></html>
+        """.trimIndent()
+
+        assertEquals("The usable one.", AnimePaheParser.extractSynopsis(html))
+    }
+
+    @Test
+    fun `extractSynopsis ignores a malformed JSON-LD block without throwing`() {
+        val html = """
+            <html><head>
+            <script type="application/ld+json">{not valid json</script>
+            <meta property="og:description" content="Still found.">
+            </head><body></body></html>
+        """.trimIndent()
+
+        assertEquals("Still found.", AnimePaheParser.extractSynopsis(html))
+    }
+
     // ========== parseEpisodePage tests ==========
 
     @Test

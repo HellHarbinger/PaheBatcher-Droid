@@ -580,6 +580,16 @@ The Phase 11 architecture (PHASE11_ARCHITECTURE_V2.md §15, Decision 44) defines
 ### Risk Level
 **LOW (external)** — purely cosmetic; no engine/network impact. Resolution requires reaching the live API once to confirm payload fields.
 
+### Update (2026-12-08 — R-1 implemented, DECISIONS 174-177)
+The `poster` field is now whitelisted at the parser, projected through the
+mappers, persisted in the scan-cache payload and rendered by the single
+`PosterImage` component on Home rows, the Details hero, Watchlist rows and
+relink candidates. Field existence rests on the audit's four cited public
+sources (docs/UI_DATA_UTILIZATION_AUDIT.md §0.2); delivery from the live
+image host **from this environment** is still Cloudflare-blocked — see
+55.1. The four-state contract and the "never invent a URL" rule are
+unchanged.
+
 ---
 
 ## 18. No Cross-Store Atomicity Between MediaStore and Room (Phase 11 Architecture)
@@ -3917,5 +3927,73 @@ playback mode.**
 - **Why documented:** so a future audit does not re-flag the raw pixel
   readings as regressions.
 - **Risk Level:** Low (framework rounding; enforced minimums pass).
+
+---
+
+## 55. Anime metadata & artwork (R-1..R-4, DECISIONS 174-177) - verification-environment residuals (2026-12-08)
+
+### 55.1 Live poster hosts are unreachable from the verification environment
+
+- **Limitation:** `i.animepahe.pw` answers Cloudflare **HTTP 403** to every
+  cookieless image request from this environment's IP. Measured ON DEVICE
+  against the real search rows' poster URLs (2026-12-08): bare OkHttp — the
+  exact stack Coil uses — `403` for all 5 sampled rows; the same URLs with
+  full browser headers (Chrome UA, `Referer: https://animepahe.com/`, image
+  `Accept-Language`) also `403`; device `curl` with and without UA also `403`.
+  The challenge is not header-solvable (it needs the JS clearance the app's
+  WebView session holds only for `animepahe.com`, never for the image host),
+  so a LIVE end-to-end poster load (search row → decoded artwork on screen)
+  could not be observed against the real host during this milestone. An
+  on-device attempt is captured and documented honestly rather than claimed
+  as success.
+- **Verification instead performed:** `PosterMetadataRenderTest` proves the
+  full success path on device against a loopback HTTP fixture serving a real
+  PNG (decode + paint over the monogram, 16/16 tests green), plus the
+  missing / non-http / connection-refused fallbacks and the stale-frame drop.
+  On the live backend the four-state contract degrades exactly as designed:
+  every poster slot renders the framed monogram, never a broken-image icon
+  and never a crash. (An early reading of "artwork" in a Home screenshot was
+  the soft keyboard overlaying the lower rows — re-checked with the IME
+  dismissed and pixel-dominance analysis: monogram everywhere.)
+- **Why not fixed this round:** the block is external (Cloudflare edge rules
+  for this IP); no application change can lift it. Attaching the WebView's
+  clearance cookie to image requests would not help — the cookie is scoped to
+  `animepahe.com`, not `i.animepahe.pw` — and forcing a WebView to solve the
+  challenge for display-only artwork would be bespoke session handling
+  (AGENTS §11). Proxying or cookie emulation would be fake session handling.
+- **Risk Level:** Low-Medium (cosmetic only; a failed live load degrades to
+  the monogram by contract - never a broken image, never a crash). If real
+  users' residential IPs pass the challenge, posters simply work there; that
+  difference cannot be verified from this environment.
+
+### 55.2 No real anime-page HTML fixture for the synopsis parser
+
+- **Limitation:** `extractSynopsis` is tested against synthetic fixtures that
+  mirror the cited schema (meta description, og:description, JSON-LD
+  top-level and `@graph`, entity decoding, absent-field). The Internet
+  Archive was offline and the live host 403s from this environment, so no
+  captured real anime-page HTML exists in the repository. A live page with
+  unexpected structure could differ in ways the fixtures do not model.
+- **Verification instead performed:** parser unit fixtures for every branch
+  and fallback order; the parser is total (malformed/absent input ->
+  `null`, which renders no section - never placeholder text).
+- **Risk Level:** Low (worst case: no synopsis section renders, or a common
+  meta/OG description renders - both honest outcomes; no request is ever
+  added).
+
+### 55.3 Search-response schema (poster/status) — now LIVE-VERIFIED (2026-12-08)
+
+- **Status:** RESOLVED for the schema, superseding the original concern. A
+  live search executed through the app's own session on device returned 8
+  real rows carrying `status` (`"Finished Airing"` observed) and `poster`
+  (`https://i.animepahe.pw/uploads/posters/<h3>/<sha>.webp` observed) — the
+  field shapes this milestone parses are confirmed against the real API, not
+  only the four cited public sources (docs/UI_DATA_UTILIZATION_AUDIT.md §0.2).
+  What remains external is IMAGE DELIVERY (55.1), not field extraction.
+- **Residual risk:** if the source changes these fields tomorrow, the
+  degradation is designed in: `AnimeStatus.fromRaw` is total (unknown ->
+  no status shown) and a missing/blank poster renders the monogram.
+- **Risk Level:** Low (both consumers degrade to "show less", never to a
+  fabricated value - DECISIONS 176).
 
 [Back to Index](README.md)

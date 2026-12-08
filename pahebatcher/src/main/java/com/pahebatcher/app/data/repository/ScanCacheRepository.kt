@@ -3,9 +3,12 @@ package com.pahebatcher.app.data.repository
 import com.pahebatcher.app.data.local.dao.ScanCacheDao
 import com.pahebatcher.app.data.local.entity.ScanCacheEntity
 import com.pahebatcher.app.domain.model.AnimeInfo
+import com.pahebatcher.app.domain.model.AnimeStatus
 import com.pahebatcher.app.domain.model.AudioProbeResult
 import com.pahebatcher.app.domain.model.AudioProbeState
 import com.pahebatcher.app.domain.model.EpisodeInfo
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -166,6 +169,36 @@ class ScanCacheRepository(
         scanCacheDao.getBySession(session)?.title?.takeIf { it.isNotBlank() }
 
     /**
+     * R-1 — session → posterUrl for EVERY fresh cache row, reactive.
+     *
+     * Feeds the Watchlist thumbnails: the `watchlist` table has no poster
+     * column (and R-4 forbids schema surgery), while every poster the app
+     * ever learns arrives through a scan that writes this cache — so this
+     * join-by-session is the honest single source for row artwork. Rows
+     * whose payload predates R-1 (or whose source carried no poster) are
+     * simply absent from the map and their row renders the monogram.
+     *
+     * Payloads are parsed here (never in the UI layer, AGENTS §4); a row
+     * whose payload cannot be read contributes nothing rather than throwing
+     * — the same "unparseable payload is dropped" rule [readListing] applies.
+     */
+    fun observePosters(): Flow<Map<String, String>> =
+        scanCacheDao.getAll().map { rows ->
+            buildMap {
+                for (row in rows) {
+                    val poster = try {
+                        (json.parseToJsonElement(row.episodesJson) as? JsonObject)
+                            ?.get("poster_url")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (poster != null) put(row.session, poster)
+                }
+            }
+        }
+
+    /**
      * Save scan result to cache.
      *
      * @param anime AnimeInfo to cache
@@ -261,6 +294,19 @@ class ScanCacheRepository(
             "probe_targets" to JsonArray(anime.audioProbeTargets.map { JsonPrimitive(it) }),
         )
         anime.audioProbe?.let { payload["audio_probe"] = probeToJson(it) }
+        // R-1/R-2/R-3 — anime artwork & metadata, persisted INSIDE the existing
+        // payload (DECISIONS 175: no Room schema change). Absent fields are
+        // simply not written, so a legacy row and a row whose source carried
+        // nothing both read back as null — never as a guess.
+        anime.posterUrl?.takeIf { it.isNotBlank() }?.let {
+            payload["poster_url"] = JsonPrimitive(it)
+        }
+        anime.status?.takeIf { it != com.pahebatcher.app.domain.model.AnimeStatus.UNKNOWN }?.let {
+            payload["status"] = JsonPrimitive(it.name)
+        }
+        anime.synopsis?.takeIf { it.isNotBlank() }?.let {
+            payload["synopsis"] = JsonPrimitive(it)
+        }
         // Lazy-loading slice: the source's own paginator numbers, read exactly
         // as the response reported them. Absent metadata is simply NOT written,
         // so an older payload and a payload whose response carried no `total`
@@ -329,6 +375,12 @@ class ScanCacheRepository(
         val loadedPages: List<Int>,
         val pages: Map<Int, List<EpisodeInfo>>,
         val lazy: Boolean,
+        /** R-1 — exact-session poster URL, `null` when never persisted. */
+        val posterUrl: String?,
+        /** R-2 — persisted AnimeStatus enum name, `null` when absent/unrecognized. */
+        val statusName: String?,
+        /** R-3 — anime-page synopsis, `null` when never persisted. */
+        val synopsis: String?,
     )
 
     /**
@@ -354,6 +406,9 @@ class ScanCacheRepository(
                 loadedPages = emptyList(),
                 pages = emptyMap(),
                 lazy = false,
+                posterUrl = null,
+                statusName = null,
+                synopsis = null,
             )
         }
         val obj = root as? JsonObject ?: error("scan cache payload is neither array nor object")
@@ -390,6 +445,10 @@ class ScanCacheRepository(
             // Absent marker = complete, which keeps every row written before
             // this slice readable exactly as it was.
             lazy = (obj["listing"] as? JsonPrimitive)?.contentOrNull == "lazy",
+            // R-1/R-2/R-3 metadata — absent key (legacy row) reads as null.
+            posterUrl = (obj["poster_url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+            statusName = (obj["status"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+            synopsis = (obj["synopsis"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -470,5 +529,13 @@ class ScanCacheRepository(
                 payload.loadedPages.isNotEmpty() -> payload.loadedPages.toSet()
                 else -> payload.lastPage?.let { (1..it).toSet() } ?: emptySet()
             },
+            // R-1/R-2/R-3 — round-tripped from the payload; an unrecognized
+            // persisted status name degrades to "no status" (same rule as
+            // AnimeStatus.fromRaw — a stale value never renders a wrong claim).
+            posterUrl = payload.posterUrl,
+            status = payload.statusName
+                ?.let { name -> AnimeStatus.entries.firstOrNull { it.name == name } }
+                ?.takeIf { it != AnimeStatus.UNKNOWN },
+            synopsis = payload.synopsis,
         )
 }

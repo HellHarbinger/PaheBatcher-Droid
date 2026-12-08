@@ -653,8 +653,10 @@ internal fun StitchChipButton(
 }
 
 /**
- * Poster slot — honest title-initial monogram (§15: no image loader exists,
- * §32: none may be added). Announces `"<title> poster"` exactly as the pinned
+ * Poster slot — honest title-initial monogram. Since R-1 this is both the
+ * standalone placeholder (a slot whose source carries no poster URL) and the
+ * underlay/fallback of [PosterImage] (visible while a real poster loads and
+ * when its load fails). Announces `"<title> poster"` exactly as the pinned
  * accessibility contract requires; the glyph itself is not separately spoken.
  */
 @Composable

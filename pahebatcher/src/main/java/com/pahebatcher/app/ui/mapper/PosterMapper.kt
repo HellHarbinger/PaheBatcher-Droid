@@ -14,11 +14,14 @@ import androidx.compose.runtime.Immutable
  *    or derives a URL (no session-derived paths, no placeholder domains). An
  *    Available/Loading/Failed state can only carry a URL its caller already has
  *    from a verified, parsed source.
- * 2. Until a poster source is verified (EXTERNAL BLOCKER — no poster field is
- *    parsed today), [PosterUiState.Placeholder] (state 4) is the state for ALL
- *    poster slots in Phase 11 — honest empty-state design, not fake content.
- * 3. No image library in Phase 11 (Coil/Glide rejected, §32) — states 2/3 exist
- *    in the model so a future loader must implement all four (§15 rule 3).
+ * 2. The URL arrives from the R-1 parser whitelist (`poster` on a search row,
+ *    persisted through the scan cache) — [Placeholder] (state 4) remains the
+ *    state for every slot whose source carried no URL, and for every slot whose
+ *    load fails the composable falls back to it (honest empty-state design,
+ *    never fake content).
+ * 3. The image loader is Coil 3 (DECISIONS 174/144-era §32 rejection lifted by
+ *    the authorized R-1 dependency decision): `ui/common/PosterImage.kt`
+ *    implements states 2/3/4 at runtime over the state this mapper projects.
  */
 @Immutable
 sealed interface PosterUiState {
@@ -55,8 +58,7 @@ object PosterMapper {
      * Pure mapping: [posterUrl] + [status] → one of the four states.
      *
      * - Blank/null URL → [PosterUiState.Placeholder] regardless of status — a slot
-     *   with no verified source can never become states 1/2/3 (Phase 11 reality:
-     *   no poster field is parsed yet, so this branch is what production renders).
+     *   with no verified source can never become states 1/2/3.
      * - The URL passes through byte-for-byte: this function never edits, joins,
      *   prefixes, or otherwise synthesizes a URL (§15 rule 1).
      */
@@ -74,10 +76,9 @@ object PosterMapper {
     }
 
     /**
-     * Phase 11 production entry point: **state 4 everywhere** — no poster field is
-     * parsed (§15), so every slot is a title-initial placeholder until a source is
-     * verified end to end (URL in a real API response + parser whitelist extension
-     * + round-trip test, §15 rule 1).
+     * Production entry point: a parsed URL projects to state 2 (`Loading` —
+     * requested, outcome owned by the loader composable), an absent/blank URL
+     * to state 4 (`Placeholder`). The URL passes through byte-for-byte.
      */
     fun placeholderFor(title: String): PosterUiState = PosterUiState.Placeholder(title)
 }

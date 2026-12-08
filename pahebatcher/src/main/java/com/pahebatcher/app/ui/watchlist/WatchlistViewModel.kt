@@ -8,6 +8,7 @@ import com.pahebatcher.app.data.network.NetworkMonitor
 import com.pahebatcher.app.data.network.NetworkStatus
 import com.pahebatcher.app.data.network.UnknownNetworkMonitor
 import com.pahebatcher.app.data.remote.parser.AnimePaheParser
+import com.pahebatcher.app.data.repository.ScanCacheRepository
 import com.pahebatcher.app.data.repository.WatchlistRepository
 import com.pahebatcher.app.domain.model.AppContext
 import com.pahebatcher.app.domain.watchlist.RelinkCandidate
@@ -73,6 +74,14 @@ class WatchlistViewModel(
      * (UNKNOWN = online, 97.2) keeps every existing construction unchanged.
      */
     private val networkMonitor: NetworkMonitor = UnknownNetworkMonitor,
+    /**
+     * R-1 — poster URLs the scan cache holds, observed reactively. Optional so
+     * every existing construction (tests, direct VMs) keeps compiling; when
+     * absent every row honestly renders its monogram. The `watchlist` table has
+     * no poster column (no schema change this milestone), so the scan cache is
+     * joined by session — it is where every poster the app ever learns lands.
+     */
+    private val scanCacheRepository: ScanCacheRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(WatchlistUiState())
@@ -98,6 +107,25 @@ class WatchlistViewModel(
         viewModelScope.launch {
             networkMonitor.networkStatus.collect { status ->
                 _uiState.update { it.copy(offline = status == NetworkStatus.OFFLINE) }
+            }
+        }
+        // R-1: session → posterUrl from the scan cache. A row whose anime was
+        // never scanned (or whose payload predates R-1) simply has no entry and
+        // renders its monogram — no request, no invention. Errors here must not
+        // touch the watchlist's own loadError: artwork is decoration over a
+        // list that is already rendering honestly.
+        val posterCache = scanCacheRepository
+        if (posterCache != null) {
+            viewModelScope.launch {
+                try {
+                    posterCache.observePosters().collect { map ->
+                        _uiState.update { it.copy(posterUrls = map) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Keep the last good map (or none) — monogram fallback stands.
+                }
             }
         }
     }
@@ -420,6 +448,12 @@ class WatchlistViewModel(
 data class WatchlistUiState(
     /** Watchlist rows, newest first (`WatchlistDao.getAll`). */
     val entries: List<WatchlistEntity> = emptyList(),
+    /**
+     * R-1 — session → poster URL learned from the scan cache (empty map when
+     * nothing has been scanned yet or no scan carried a poster). Rows absent
+     * from this map render the honest title-initial monogram.
+     */
+    val posterUrls: Map<String, String> = emptyMap(),
     /** True while a check run is active. */
     val checking: Boolean = false,
     /** Session the foreground check is currently evaluating. */

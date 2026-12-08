@@ -63,7 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.pahebatcher.app.ui.common.OfflineBanner
-import com.pahebatcher.app.ui.common.PosterThumb
+import com.pahebatcher.app.ui.common.PosterImage
 import com.pahebatcher.app.ui.common.SectionLabel
 import com.pahebatcher.app.ui.common.SkeletonBar
 import com.pahebatcher.app.ui.common.StitchCard
@@ -74,7 +74,6 @@ import com.pahebatcher.app.ui.common.StitchTopBar
 import com.pahebatcher.app.ui.common.SweepTrack
 import com.pahebatcher.app.ui.common.TelemetrySmall
 import com.pahebatcher.app.ui.common.skeletonPulse
-import com.pahebatcher.app.ui.mapper.PosterUiState
 import com.pahebatcher.app.ui.mapper.SearchResultUi
 import com.pahebatcher.app.ui.preview.PreviewScaffold
 import com.pahebatcher.app.ui.preview.previewEmptyResultsState
@@ -663,7 +662,7 @@ private fun ResultCountRow(count: Int, loading: Boolean) {
 
 /**
  * Mockup result card: `surface-2` / `rounded-md` / `p-md`, an 80×112 poster and
- * the title + type/year/episode/score telemetry. The mockup's Japanese title
+ * the title + status/year/episode/score telemetry. The mockup's Japanese title
  * and synopsis lines are omitted — neither exists in the data model (§10).
  */
 @Composable
@@ -692,13 +691,16 @@ private fun SearchResultCard(result: SearchResultUi, onClick: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val meta = listOfNotNull(
-                result.type,
+            // R-2: the source's own status leads the telemetry so "is it
+            // done?" is answerable at a glance; `null` (absent/unrecognized)
+            // simply renders nothing — never "Unknown" (AGENTS §5).
+            val rest = listOfNotNull(
+                result.status?.displayLabel(compact = true),
                 result.year?.toString(),
                 result.episodes?.let { "$it eps" },
                 result.score,
             )
-            if (meta.isNotEmpty()) {
+            if (result.type != null || rest.isNotEmpty()) {
                 Spacer(Modifier.height(StitchSpacing.xs))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(StitchSpacing.xs),
@@ -716,11 +718,6 @@ private fun SearchResultCard(result: SearchResultUi, onClick: () -> Unit) {
                                 .padding(horizontal = StitchSpacing.xs, vertical = 1.dp),
                         )
                     }
-                    val rest = listOfNotNull(
-                        result.year?.toString(),
-                        result.episodes?.let { "$it eps" },
-                        result.score,
-                    )
                     if (rest.isNotEmpty()) {
                         TelemetrySmall(
                             text = "· " + rest.joinToString(" · "),
@@ -960,21 +957,17 @@ private fun ErrorPanelContent(message: String, onRetry: () -> Unit) {
 }
 
 /**
- * §15 poster slot — rendering keyed on the explicit four-state model. Every
- * state resolves to the honest title-initial monogram over the real title with
- * the §21.1 `"<title> poster"` description; the future image loader (§15
- * rule 3 — no Coil/Glide, §32) may replace the glyph, never the semantics.
+ * §15 poster slot — rendering keyed on the explicit four-state model.
+ * [PosterImage] resolves every state: states 1–3 load the real parsed URL
+ * (monogram underlay while loading and on failure), state 4 renders the
+ * honest title-initial monogram; the §21.1 `"<title> poster"` description
+ * holds for all of them.
  */
 @Composable
 private fun PosterSlot(result: SearchResultUi, modifier: Modifier = Modifier) {
-    val posterTitle = when (val poster = result.poster) {
-        is PosterUiState.Placeholder -> poster.title
-        is PosterUiState.Available -> result.title
-        is PosterUiState.Loading -> result.title
-        is PosterUiState.Failed -> result.title
-    }
-    PosterThumb(
-        title = posterTitle,
+    PosterImage(
+        poster = result.poster,
+        title = result.title,
         width = 80.dp,
         height = 112.dp,
         modifier = modifier,

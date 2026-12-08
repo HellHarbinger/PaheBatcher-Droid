@@ -2352,3 +2352,26 @@ Scope boundary (documented, not hidden): the progress flusher (`updateProgress`,
 **Evidence**: DECISIONS 173; PARITY 2026-12-07 additive section; `docs/UI_DATA_UTILIZATION_AUDIT.md`; 34 preview PNGs; final implementation report sections A-J.
 
 [Back to Index](README.md)
+
+---
+
+## Anime Artwork & Metadata Enhancement: R-1..R-4 (branch `feature/anime-metadata-artwork`, 2026-12-08) - COMPLETE
+
+**Status**: COMPLETED (DECISIONS 174-178; PARITY.md additive section; audit-doc P1 implementation block; all changes uncommitted in the working tree pending the single authorized commit)
+
+**Goal**: implement the four P1 rows of `docs/UI_DATA_UTILIZATION_AUDIT.md` - R-1 poster artwork, R-2 anime status, R-3 synopsis, R-4 Watchlist quality/audio line - as Android-native features under the OLED Anime Editorial design, with parser-to-UI tests, on-device render evidence, live verification and doc updates, without touching download, streaming, session or navigation behavior.
+
+**Deliverables**:
+- [x] **R-1 posters**: Coil 3.6.3 + `coil-network-okhttp` (AGENTS §17 verified, DECISIONS 174); ONE reusable `PosterImage` component covering loading/success/missing/invalid-URL/network-error/cancellation with a stale-frame drop and pinned `"<title> poster"` content description; sized requests only (no full-size image in list rows), aspect preserved; targets Home rows, Details hero, Watchlist rows, Relink candidates. Verified: `PosterMetadataRenderTest` 16/16 on device (loopback success decode over a real PNG plus every fallback), live host measured HTTP 403 from bare OkHttp, browser headers and device curl (Cloudflare, not header-solvable) so live slots degrade to the framed monogram by contract - LIMITATIONS 55.1, never a broken image or a crash.
+- [x] **R-2 status**: explicit `AnimeStatus` enum with total `fromRaw` (unknown/null/empty/unexpected -> no status shown), parser whitelist -> domain -> mapper -> UI, Home + Details only, never inferred from episode counts. Verified: unit suites in the full run plus live Home telemetry (`· Finished · 2002 · 220 eps · 8.03`) and Details (`· 1 episodes · Finished Airing`).
+- [x] **R-3 synopsis**: exact-session search row only (normalized-title match is not exact-session proof); anime-page meta description -> og:description -> JSON-LD (top-level then first `@graph`) fallback with HTML-entity decode; ZERO extra requests (rides the scan's existing single page fetch); collapsible `SYNOPSIS` with a 48dp toggle whose expand state survives navigation and recomposition; absent -> no section; genres deliberately not shown this milestone. Verified: parser/ViewModel unit tests plus live real synopsis text with working expand/collapse.
+- [x] **R-4 Watchlist line**: persisted `quality`/`audioLang` -> compact `1080p · JPN` via the reused `preferenceLine`; null/unknown/empty -> no line; no check, schedule, relink, persistence or notification change. Verified: `preferenceLine` unit tests + `r4_watchlist_rows` evidence PNG.
+- [x] **Source-side fix found by live verification (DECISIONS 178)**: the live `m=release` payload no longer ships the `anime.title` the discovery search query came from (Python gates identically at `extract/scanner.py:135` - dead at the source for both), so `scan()`/`openListing()` now pass the anime-page title they already fetch; net requests do not grow; blank/`Unknown Anime` hints keep the original path byte-for-byte. Verified by 2 new `AnimeRepositoryTest` cases and a live before/after scan-cache payload diff (`status` + `poster_url` present post-fix, absent before).
+- [x] **Persistence**: `poster_url`/`status`/`synopsis` ride inside the existing `scan_cache.episodesJson` payload - no Room migration, no schema change (DECISIONS 175).
+- [x] **Docs**: DECISIONS 174-178; audit-doc P1 implementation-status block; LIMITATIONS 55 (55.1 live poster block with measured evidence, 55.2 no real anime-page HTML fixture, 55.3 search schema now live-verified); PARITY 2026-12-08 additive section.
+- [x] **Verification battery**: JVM **118 suites / 1295 tests / 0 failures**; full instrumented **729 tests / 7 failures / 0 errors / 3 skips** - all 7 live-backend environmental (2 documented Phase17 `got 0` + 5 transient Cloudflare-blocked) and GREEN on isolated re-run (2/2 and 19/19); `lintDebug` **0 errors / 29 warnings / 1 hint** (baseline 28W, +1 = documented Coil 3.7.0 update hint); on-device evidence `PosterMetadataRenderTest` 16/16 + `MetadataEvidenceRenderTest` 6/6 (6 PNGs) + `PreviewRenderTest` 34/34; doc citation checker 8 pre-existing problems identical to baseline, 0 introduced.
+- [x] **Honest exclusions**: filler, duration, snapshots, downloaded count, player resolution/audio, Media3 tracks, AV1, edition, multi-part, release dates, new endpoints, third-party metadata services and new workers were NOT implemented (the live release payload carries several of these fields - future opportunities for the audit doc); no redesign beyond the four rows.
+
+**Evidence**: DECISIONS 174-178; PARITY 2026-12-08 additive section; `docs/UI_DATA_UTILIZATION_AUDIT.md` P1 status block; LIMITATIONS 55; evidence PNGs (`r1_*`, `r3_synopsis_*`, `r4_watchlist_rows`, `ev_*`, `live_*`) in session temp `metadata_artwork_evidence`.
+
+[Back to Index](README.md)

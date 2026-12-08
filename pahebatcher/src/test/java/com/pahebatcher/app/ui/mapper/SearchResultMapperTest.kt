@@ -12,8 +12,11 @@ import org.junit.Test
  * - Parser defaults (`0` / `""`) map to `null` — the UI never renders a fake
  *   `0` year or empty label.
  * - Rows without a renderable session/title are dropped (never navigable/renderable).
- * - Poster is ALWAYS the state-4 Placeholder carrying the real title (§15 rule 2:
- *   no poster source is verified, no URL may exist in Phase 11).
+ * - Poster (R-1): a parsed URL projects to state 2 `Loading` (the composable
+ *   loader owns the outcome), an absent/blank URL to state 4 `Placeholder`.
+ *   The URL passes through byte-for-byte — this mapper never edits it.
+ * - Status (R-2): a recognized source value maps to its [AnimeStatus]; an
+ *   unrecognized or absent value maps to `null` (never rendered as "Unknown").
  * - Order is preserved.
  */
 class SearchResultMapperTest {
@@ -25,6 +28,8 @@ class SearchResultMapperTest {
         year: Any? = 2024,
         episodes: Any? = 12,
         score: Any? = "8.5",
+        poster: Any? = null,
+        status: Any? = null,
     ): Map<String, Any> = buildMap {
         session?.let { put("session", it) }
         title?.let { put("title", it) }
@@ -32,6 +37,8 @@ class SearchResultMapperTest {
         year?.let { put("year", it) }
         episodes?.let { put("episodes", it) }
         score?.let { put("score", it) }
+        poster?.let { put("poster", it) }
+        status?.let { put("status", it) }
     }
 
     @Test
@@ -62,12 +69,45 @@ class SearchResultMapperTest {
     }
 
     @Test
-    fun `poster is always the state-4 placeholder carrying the real title`() {
+    fun `a parsed poster URL projects to the loading state carrying that URL`() {
+        val url = "https://i.animepahe.pw/uploads/posters/93a/abc.webp"
+        val ui = SearchResultMapper.map(row(title = "Poster Title", poster = url))!!
+
+        val poster = ui.poster
+        assertTrue("a URL exists → state 2 Loading", poster is PosterUiState.Loading)
+        assertEquals("byte-for-byte URL", url, (poster as PosterUiState.Loading).posterUrl)
+    }
+
+    @Test
+    fun `a missing poster projects to the state-4 placeholder carrying the real title`() {
         val ui = SearchResultMapper.map(row(title = "Poster Title"))!!
 
         val poster = ui.poster
-        assertTrue("Phase 11 renders state 4 everywhere", poster is PosterUiState.Placeholder)
+        assertTrue("no URL → state 4 Placeholder", poster is PosterUiState.Placeholder)
         assertEquals("Poster Title", (poster as PosterUiState.Placeholder).title)
+    }
+
+    @Test
+    fun `a blank poster projects to the placeholder, never to a request`() {
+        val ui = SearchResultMapper.map(row(poster = ""))!!
+
+        assertTrue(ui.poster is PosterUiState.Placeholder)
+    }
+
+    @Test
+    fun `a recognized status maps to its enum value`() {
+        val ui = SearchResultMapper.map(row(status = "Finished Airing"))!!
+        assertEquals(com.pahebatcher.app.domain.model.AnimeStatus.FINISHED_AIRING, ui.status)
+
+        val airing = SearchResultMapper.map(row(status = "Currently Airing"))!!
+        assertEquals(com.pahebatcher.app.domain.model.AnimeStatus.CURRENTLY_AIRING, airing.status)
+    }
+
+    @Test
+    fun `an unrecognized or absent status maps to null, never to a guess`() {
+        assertNull(SearchResultMapper.map(row())!!.status)
+        assertNull(SearchResultMapper.map(row(status = ""))!!.status)
+        assertNull(SearchResultMapper.map(row(status = "On Hiatus"))!!.status)
     }
 
     @Test

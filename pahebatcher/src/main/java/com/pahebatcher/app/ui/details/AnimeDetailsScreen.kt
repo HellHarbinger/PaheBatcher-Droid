@@ -35,6 +35,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -84,13 +86,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 import com.pahebatcher.app.domain.download.EnqueueOutcome
 import com.pahebatcher.app.domain.download.FailureCategory
+import com.pahebatcher.app.domain.model.AnimeStatus
 import com.pahebatcher.app.domain.model.AudioProbeState
 import com.pahebatcher.app.domain.model.EpisodeInfo
 import com.pahebatcher.app.domain.model.StreamInfo
 import com.pahebatcher.app.domain.util.EpisodePaging
 import com.pahebatcher.app.domain.util.StringUtils
 import com.pahebatcher.app.ui.common.OfflineBanner
-import com.pahebatcher.app.ui.common.PosterThumb
+import com.pahebatcher.app.ui.common.PosterImage
+import com.pahebatcher.app.ui.common.SectionLabel
 import com.pahebatcher.app.ui.common.SkeletonLine
 import com.pahebatcher.app.ui.common.StatusChip
 import com.pahebatcher.app.ui.common.StitchButton
@@ -105,6 +109,9 @@ import com.pahebatcher.app.ui.common.TelemetrySmall
 import com.pahebatcher.app.ui.common.TelemetryText
 import com.pahebatcher.app.ui.common.skeletonPulse
 import com.pahebatcher.app.ui.home.ErrorPanel
+import com.pahebatcher.app.ui.mapper.PosterLoadStatus
+import com.pahebatcher.app.ui.mapper.PosterMapper
+import com.pahebatcher.app.ui.mapper.PosterUiState
 import com.pahebatcher.app.ui.preview.PreviewScaffold
 import com.pahebatcher.app.ui.preview.previewBatchAudioOverrideState
 import com.pahebatcher.app.ui.preview.previewBatchSelectingState
@@ -235,6 +242,9 @@ fun AnimeDetailsScreen(
     // screen. The screen only hands the tap over — every gate (in-flight,
     // completed result, target bound, offline) lives in the ViewModel.
     onRetryProbe: () -> Unit = {},
+    // R-3: expand/collapse the SYNOPSIS section. Stateless flip handed straight
+    // to the ViewModel's UiState flag (no scan, no request, no other state).
+    onToggleSynopsis: () -> Unit = {},
 ) {
     // DECISIONS 93.2: both back paths (system gesture AND the top-bar icon)
     // route through the same warning while a batch is running. The warning's
@@ -447,10 +457,15 @@ fun AnimeDetailsScreen(
 
         // ------------------------------------------------------------------
         // Stitch overview hero — poster slot + real title + the source's own
-        // episode count, then the two mockup actions over EXISTING callbacks
-        // (batch mode / first-episode selection). The mockup's synopsis,
-        // native title, year, score and genre chips have no field in
-        // [AnimeDetailsUiState] and are never fabricated (AGENTS §5).
+        // episode count and airing status, then the two mockup actions over
+        // EXISTING callbacks (batch mode / first-episode selection).
+        //
+        // R-1/R-2/R-3: the hero poster carries the parsed URL (monogram when
+        // absent), the telemetry line carries the source's own status, and the
+        // collapsible SYNOPSIS section renders ONLY when the scan really
+        // produced description text — never a placeholder (AGENTS §5). The
+        // mockup's native title, year, score and genre chips remain without a
+        // field and are never fabricated.
         //
         // The mockup's BATCH screen starts at the controls panel (no hero), so
         // selection mode — which owns the contextual bar — owns the content
@@ -461,6 +476,12 @@ fun AnimeDetailsScreen(
         if (heroTitle != null && !uiState.batchMode) {
             DetailsHero(
                 title = heroTitle,
+                poster = PosterMapper.map(
+                    uiState.posterUrl,
+                    heroTitle,
+                    PosterLoadStatus.NONE,
+                ),
+                status = uiState.status,
                 episodeTotal = uiState.apiTotal,
                 showActions = !uiState.loading,
                 batchEnabled = uiState.episodes.isNotEmpty() &&
@@ -469,6 +490,17 @@ fun AnimeDetailsScreen(
                 onToggleBatch = onToggleBatchMode,
                 onStreamFirst = onSelectEpisode,
             )
+            // R-3 — collapsed/expanded SYNOPSIS under the hero. Gated on the
+            // real text alone: no synopsis → no section, no empty box, no
+            // error line; the expand flag is ViewModel state that paging and
+            // resolution never touch.
+            uiState.synopsis?.let { synopsis ->
+                SynopsisSection(
+                    synopsis = synopsis,
+                    expanded = uiState.synopsisExpanded,
+                    onToggle = onToggleSynopsis,
+                )
+            }
         }
 
         // 11.5E-3: the resolution panel exists ONLY while an episode is selected
@@ -2340,11 +2372,14 @@ internal fun pageTelemetryText(page: Int, lastPage: Int, total: Int?): String =
 /**
  * Stitch overview hero — the compact editorial block of
  * `anime_details_overview`: the poster slot, the real title and the source's
- * own episode count, then the two mockup actions over EXISTING callbacks
- * (batch selection / first-episode selection).
+ * own episode count + airing status, then the two mockup actions over EXISTING
+ * callbacks (batch selection / first-episode selection).
  *
- * The mockup's synopsis, native title, year, score and genre chips have no
- * field in [AnimeDetailsUiState] and are never fabricated (AGENTS §5).
+ * R-1/R-2: [poster] is the parsed URL projected through the four-state
+ * contract (monogram whenever the source carried none), [status] renders only
+ * when the source reported a recognized value. The mockup's native title,
+ * year, score and genre chips still have no field in [AnimeDetailsUiState]
+ * and are never fabricated (AGENTS §5).
  *
  * The headline repeats the top bar's title VISUALLY (exactly as the mockup
  * does) but carries no semantics of its own, so assistive tech reads the
@@ -2353,6 +2388,8 @@ internal fun pageTelemetryText(page: Int, lastPage: Int, total: Int?): String =
 @Composable
 private fun DetailsHero(
     title: String,
+    poster: PosterUiState,
+    status: AnimeStatus?,
     episodeTotal: Int?,
     showActions: Boolean,
     batchEnabled: Boolean,
@@ -2371,9 +2408,11 @@ private fun DetailsHero(
                 ),
             horizontalArrangement = Arrangement.spacedBy(StitchSpacing.md),
         ) {
-            // Honest monogram slot: no image loader exists and none may be
-            // added (SPEC §15/§32), so the poster is the title's initial.
-            PosterThumb(
+            // R-1 poster slot: real artwork when the parsed URL exists, the
+            // honest title-initial monogram otherwise — one component, one
+            // `"<title> poster"` contract for every state.
+            PosterImage(
+                poster = poster,
                 title = title,
                 width = 112.dp,
                 height = 160.dp,
@@ -2387,10 +2426,16 @@ private fun DetailsHero(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clearAndSetSemantics { },
                 )
-                if (episodeTotal != null) {
+                // R-2: the source's own status joins the episode count;
+                // `null` (absent/unrecognized) renders nothing extra.
+                val heroMeta = listOfNotNull(
+                    episodeTotal?.let { "$it episodes" },
+                    status?.displayLabel(),
+                )
+                if (heroMeta.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(StitchSpacing.xs))
                     TelemetrySmall(
-                        text = "· $episodeTotal episodes",
+                        text = "· " + heroMeta.joinToString(" · "),
                         color = MaterialTheme.colorScheme.outline,
                         maxLines = 1,
                     )
@@ -2437,6 +2482,72 @@ private fun DetailsHero(
                 }
             }
         }
+    }
+}
+
+/**
+ * R-3 — the collapsible `SYNOPSIS` section under the hero (the editorial
+ * block the Stitch mockup sketches with `line-clamp-3`).
+ *
+ * Honest by construction:
+ * * it is rendered ONLY when real description text exists (the caller gates
+ *   on `uiState.synopsis != null`) — no placeholder copy, no empty section,
+ *   no error line; a scan that produced no synopsis simply has no section;
+ * * the collapsed state clamps to 3 lines with ellipsis (the mockup's
+ *   `line-clamp-3`), the expanded state shows the full text — the flag is
+ *   ViewModel state, so it survives recomposition and navigation;
+ * * the toggle only flips that flag — no request, no scan interaction, so
+ *   the section's presentation is independent of the episode scan.
+ *
+ * Genres are deliberately NOT rendered this milestone (audit: "genres not
+ * displayed" — more data ≠ more cards).
+ */
+@Composable
+private fun SynopsisSection(
+    synopsis: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = StitchSpacing.lg),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                // 48dp toggle target (§21.5) — the whole header row is the hit area.
+                .heightIn(min = 48.dp)
+                .clip(StitchShape.xs)
+                .clickable(onClick = onToggle, role = Role.Button)
+                .testTag("synopsis_toggle"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionLabel(
+                text = "SYNOPSIS",
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp
+                else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "Collapse synopsis"
+                else "Expand synopsis",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = synopsis,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Collapsed = the mockup's 3-line clamp; expanded = everything.
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = StitchSpacing.md)
+                .testTag("synopsis_body"),
+        )
     }
 }
 

@@ -587,6 +587,7 @@ class WatchlistChecker(
                 year = (row["year"] as? Int)?.takeIf { it > 0 },
                 episodes = (row["episodes"] as? Int)?.takeIf { it > 0 },
                 score = (row["score"] as? String)?.takeIf { it.isNotBlank() },
+                posterUrl = (row["poster"] as? String)?.takeIf { it.isNotBlank() },
             )
         }.distinctBy { it.session }
     }
@@ -717,6 +718,13 @@ data class RelinkCandidate(
     val year: Int? = null,
     val episodes: Int? = null,
     val score: String? = null,
+    /**
+     * R-1 — the candidate row's own parsed poster URL, byte-for-byte, or
+     * `null` when the search row carried none. Domain-side mirror of the
+     * search whitelist exactly like the fields above (domain code must not
+     * import `ui.mapper`, AGENTS §4).
+     */
+    val posterUrl: String? = null,
 )
 
 /**
