@@ -4,8 +4,10 @@ import android.content.ContentResolver
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import coil3.SingletonImageLoader
 import com.pahebatcher.app.data.config.AppConfig
 import com.pahebatcher.app.data.download.DownloadRepository
+import com.pahebatcher.app.data.image.PosterImageRetrieverImpl
 import com.pahebatcher.app.data.export.EpisodeExporter
 import com.pahebatcher.app.data.export.ExportDestinationRouter
 import com.pahebatcher.app.data.export.MediaStoreExporter
@@ -35,6 +37,7 @@ import com.pahebatcher.app.data.stream.HlsPlaybackSourceFactory
 import com.pahebatcher.app.data.stream.KwikResolver
 import com.pahebatcher.app.data.stream.StreamResolverImpl
 import com.pahebatcher.app.domain.hls.HlsClient
+import com.pahebatcher.app.domain.image.PosterImageRetriever
 import com.pahebatcher.app.domain.model.AppContext
 import com.pahebatcher.app.domain.session.CloudflareSessionProvider
 import com.pahebatcher.app.domain.session.SessionPersistence
@@ -190,7 +193,7 @@ class AppContainer(context: Context) {
         AndroidSessionPersistence(appContext)
     }
 
-    private val cloudflareSession: CloudflareSessionProvider by lazy {
+    private val cloudflareSession: AndroidCloudflareSession by lazy {
         AndroidCloudflareSession(appContext, sessionPersistence)
     }
 
@@ -235,6 +238,33 @@ class AppContainer(context: Context) {
      * let the two entry points interleave.
      */
     private val webViewPageLock: Mutex by lazy { Mutex() }
+
+    /**
+     * Phase B: centralised poster-image byte retrieval over the ONE session
+     * WebView (AGENTS §11 — one session, one transport, one lock).
+     *
+     * The Coil fetcher (`PosterImageFetcher.Factory`, registered by
+     * `PaheBatcherApplication` through `SingletonImageLoader.setSafe`) delegates
+     * here. Design facts this composition encodes:
+     *
+     * - **Gateway** is the SAME [cloudflareSession] every other page operation
+     *   uses — no second WebView, no duplicate Cloudflare mechanism.
+     * - **Page lock** is the SAME [webViewPageLock] the HTTP bridge and the
+     *   resolver hold, so a poster fetch can never interleave with (or be
+     *   interleaved by) another page operation — including the user's own
+     *   browsing; worst case a poster waits for a page fetch to finish.
+     * - **Disk cache** is the singleton Coil loader's cache, keyed by the
+     *   poster URL: a repeat load never touches the WebView again, and only
+     *   validated image bytes are ever written (transient failures and cookies
+     *   are never cached).
+     */
+    val posterImageRetriever: PosterImageRetriever by lazy {
+        PosterImageRetrieverImpl(
+            gateway = cloudflareSession,
+            pageLock = webViewPageLock,
+            diskCache = lazy { SingletonImageLoader.get(appContext).diskCache },
+        )
+    }
 
     private val requestBridge: WebViewRequestBridge by lazy {
         AndroidWebViewRequestBridge(cloudflareSession, webViewPageLock)

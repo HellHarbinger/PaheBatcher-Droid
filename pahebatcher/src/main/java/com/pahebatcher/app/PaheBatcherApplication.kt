@@ -4,8 +4,11 @@ import android.app.Application
 import com.pahebatcher.app.logging.AppLog
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import com.pahebatcher.app.data.download.DownloadConfig
 import com.pahebatcher.app.data.download.DownloadStateReconciler
+import com.pahebatcher.app.data.image.PosterImageFetcher
 import com.pahebatcher.app.data.local.PaheDatabase
 import com.pahebatcher.app.di.AppContainer
 import com.pahebatcher.app.notification.DownloadNotificationManager
@@ -173,6 +176,25 @@ class PaheBatcherApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         AppLog.d(TAG, "Application created")
+
+        // Phase B (live poster artwork): the ONE Coil loader customisation in
+        // the app. `setSafe` must run BEFORE any `SingletonImageLoader.get()`
+        // (first AsyncImage composition, first Worker image prefetch), so it
+        // lives at the top of onCreate. The factory it registers claims ONLY
+        // `https://i.animepahe.pw/...` poster URLs (PosterHostUrls) and routes
+        // them to the session-WebView retriever; every other URL falls through
+        // to Coil's untouched ServiceLoader chain (OkHttp fetcher), exactly as
+        // before. The retriever instance is resolved lazily inside the factory
+        // lambda so building the loader never touches AppContainer eagerly.
+        SingletonImageLoader.setSafe { context ->
+            ImageLoader.Builder(context)
+                .components {
+                    add(
+                        PosterImageFetcher.Factory(appContainer.posterImageRetriever),
+                    )
+                }
+                .build()
+        }
 
         // the in-memory log buffer is retained ONLY
         // while the persisted `Show Console` setting is ON. OFF (the default)

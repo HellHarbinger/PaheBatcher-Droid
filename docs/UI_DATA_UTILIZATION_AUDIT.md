@@ -305,7 +305,9 @@ is backed by data it has.
   relink candidates (40×56). Explicit four-state contract (missing / loading /
   success / error) with monogram fallback, slot-bounded decodes, the pinned
   `"<title> poster"` description in every state, and no URL logging. The
-  "image-loading dependency decision" blocker above is resolved.
+  "image-loading dependency decision" blocker above is resolved. Live
+  delivery runs through the session-WebView retrieval bridge (DECISIONS
+  179); LIMITATIONS 55.1 corrected.
 * **R-2 — status.** `AnimeStatus` enum (parser → domain → mapper → UI); Home
   leads the telemetry line with the compact label, the Details hero carries
   the full source label; absent/unrecognized renders nothing (never
@@ -334,9 +336,12 @@ strings, synopsis expand/collapse + 48dp target, fontScale 2). Live on
 device: Home search rows render the status telemetry, Details renders
 `· N episodes · Finished Airing` + the real synopsis (meta-description
 source) with working expand/collapse, and the scan-cache payload persists
-`status`/`poster_url`/`synopsis`; live poster IMAGE delivery is
-Cloudflare-blocked from this environment (monogram by contract —
-LIMITATIONS §55.1). Full-battery numbers: `PARITY.md` / `ROADMAP.md`.
+`status`/`poster_url`/`synopsis`; live poster IMAGE delivery was
+Cloudflare-blocked over native HTTP (LIMITATIONS §55.1) and was subsequently
+SOLVED through the session-WebView retrieval bridge (DECISIONS 179): real
+artwork now renders in Home rows and the Details hero with saved screenshot
+evidence, while failure still degrades to the framed monogram. Full-battery
+numbers: `PARITY.md` / `ROADMAP.md`.
 
 ### P2 — useful, moderate value
 

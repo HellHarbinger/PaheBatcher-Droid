@@ -3932,39 +3932,52 @@ playback mode.**
 
 ## 55. Anime metadata & artwork (R-1..R-4, DECISIONS 174-177) - verification-environment residuals (2026-12-08)
 
-### 55.1 Live poster hosts are unreachable from the verification environment
+### 55.1 Native HTTP to the poster host is Cloudflare-blocked; live delivery now runs through the session-WebView bridge (RESOLVED 2026-12-08, Phases A/B)
 
-- **Limitation:** `i.animepahe.pw` answers Cloudflare **HTTP 403** to every
-  cookieless image request from this environment's IP. Measured ON DEVICE
-  against the real search rows' poster URLs (2026-12-08): bare OkHttp — the
-  exact stack Coil uses — `403` for all 5 sampled rows; the same URLs with
-  full browser headers (Chrome UA, `Referer: https://animepahe.com/`, image
-  `Accept-Language`) also `403`; device `curl` with and without UA also `403`.
-  The challenge is not header-solvable (it needs the JS clearance the app's
-  WebView session holds only for `animepahe.com`, never for the image host),
-  so a LIVE end-to-end poster load (search row → decoded artwork on screen)
-  could not be observed against the real host during this milestone. An
-  on-device attempt is captured and documented honestly rather than claimed
-  as success.
-- **Verification instead performed:** `PosterMetadataRenderTest` proves the
-  full success path on device against a loopback HTTP fixture serving a real
-  PNG (decode + paint over the monogram, 16/16 tests green), plus the
-  missing / non-http / connection-refused fallbacks and the stale-frame drop.
-  On the live backend the four-state contract degrades exactly as designed:
-  every poster slot renders the framed monogram, never a broken-image icon
-  and never a crash. (An early reading of "artwork" in a Home screenshot was
-  the soft keyboard overlaying the lower rows — re-checked with the IME
-  dismissed and pixel-dominance analysis: monogram everywhere.)
-- **Why not fixed this round:** the block is external (Cloudflare edge rules
-  for this IP); no application change can lift it. Attaching the WebView's
-  clearance cookie to image requests would not help — the cookie is scoped to
-  `animepahe.com`, not `i.animepahe.pw` — and forcing a WebView to solve the
-  challenge for display-only artwork would be bespoke session handling
-  (AGENTS §11). Proxying or cookie emulation would be fake session handling.
-- **Risk Level:** Low-Medium (cosmetic only; a failed live load degrades to
-  the monogram by contract - never a broken image, never a crash). If real
-  users' residential IPs pass the challenge, posters simply work there; that
-  difference cannot be verified from this environment.
+- **What remains true:** `i.animepahe.pw` answers Cloudflare **HTTP 403** to
+  every cookieless image request from this environment's IP when using NATIVE
+  HTTP. Measured ON DEVICE against the real search rows' poster URLs
+  (2026-12-08): bare OkHttp — the exact stack Coil uses — `403` for all 5
+  sampled rows; the same URLs with full browser headers (Chrome UA,
+  `Referer: https://animepahe.com/`, image `Accept-Language`) also `403`;
+  device `curl` with and without UA also `403`. The challenge is not
+  header-solvable from OkHttp — it needs the WebView TLS fingerprint.
+- **Phase A — feasibility (PASS; disposable probes, deleted after use).**
+  The app's ONE existing session WebView CAN retrieve real poster bytes:
+  3/3 real poster URLs returned `200 image/webp` (555,410 / 230,288 /
+  533,954 bytes), all `RIFF/WEBP` 2000x3000 and all decoded; repeatable in
+  the same and in a fresh WebView; default WebView settings (no TLS
+  interference, no `addJavascriptInterface`, no custom UA, no cookie
+  export, no permanent second WebView). Measured facts: a `fetch` from the
+  main-site document fails CORS (`TypeError: Failed to fetch`), so the
+  fetch must run from an `i.animepahe.pw` document; cookies are NOT
+  required (`credentials: 'omit'` still succeeded); the image host root is
+  a plain `401` empty document that serves as a zero-byte warm-up JS
+  context; `onPageFinished` alone is never proof of success.
+- **Phase B — implementation (live, verified).** The narrow bridge
+  (`PosterHostUrls` gate → `PosterImageFetcher` → `PosterImageRetrieverImpl`
+  → `AndroidCloudflareSession.fetchPosterBytes`, DECISIONS 179) fetches
+  through the SAME session WebView under the shared page lock — no second
+  WebView, no second Cloudflare mechanism, no polling, no cookie/token
+  logging, 4 MB cap, single-flight coalescing, bounded retry (2 attempts /
+  15s), signature+size+decode validation, only validated bytes into Coil's
+  disk cache. On device: `PosterHostGatewayDeviceTest` 2/2 (two real
+  posters → 200 image/webp → 2000x3000 header-only decode + in-session
+  repeat, 6 non-poster URLs rejected), `PosterImageFetcherInstrumentedTest`
+  7/7, `PosterArtworkLiveRenderTest` 5/5 with saved screenshots showing
+  real artwork in Home rows (incl. below-fold) and the Details hero (incl.
+  fontScale 2), and a missing poster URL degrading to the framed monogram
+  with the row still clickable.
+- **Residual limitation:** native OkHttp to the image host remains 403 —
+  the session WebView is the ONLY delivery path. If the session WebView is
+  unavailable (destroyed / not yet established), posters degrade to the
+  monogram by contract — never a broken image, never a crash, never a
+  direct Cloudflare-blocked request. Poster bytes transit the WebView JS
+  bridge in chunks; unusually slow challenge clearance can exhaust the 15s
+  per-attempt timeout (2 attempts) — the visible result is the monogram
+  and a fresh attempt on the next load.
+- **Risk Level:** Low (cosmetic-only feature; every failure mode degrades
+  to the monogram; no request bypasses the session abstraction).
 
 ### 55.2 No real anime-page HTML fixture for the synopsis parser
 
@@ -3989,7 +4002,7 @@ playback mode.**
   (`https://i.animepahe.pw/uploads/posters/<h3>/<sha>.webp` observed) — the
   field shapes this milestone parses are confirmed against the real API, not
   only the four cited public sources (docs/UI_DATA_UTILIZATION_AUDIT.md §0.2).
-  What remains external is IMAGE DELIVERY (55.1), not field extraction.
+  Image delivery is no longer external either: live artwork now renders through the session-WebView bridge (55.1 corrected, DECISIONS 179).
 - **Residual risk:** if the source changes these fields tomorrow, the
   degradation is designed in: `AnimeStatus.fromRaw` is total (unknown ->
   no status shown) and a missing/blank poster renders the monogram.

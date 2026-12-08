@@ -2375,3 +2375,25 @@ Scope boundary (documented, not hidden): the progress flusher (`updateProgress`,
 **Evidence**: DECISIONS 174-178; PARITY 2026-12-08 additive section; `docs/UI_DATA_UTILIZATION_AUDIT.md` P1 status block; LIMITATIONS 55; evidence PNGs (`r1_*`, `r3_synopsis_*`, `r4_watchlist_rows`, `ev_*`, `live_*`) in session temp `metadata_artwork_evidence`.
 
 [Back to Index](README.md)
+
+---
+
+## Poster Retrieval: Phase A feasibility gates + Phase B session-WebView bridge (branch `feature/anime-metadata-artwork`, 2026-12-08)
+
+**Status**: COMPLETE (pending the single authorized commit) — Phase A gates PASS; Phase B implementation + targeted verification COMPLETE (unit 1333/0; device fetcher 7/7, gateway 2/2 with logged decode evidence, render 5/5 with 6 screenshots); full battery 743/7 all-environmental (external Cloudflare block, proven by device curl 403, persisted across three isolated re-runs); lint 0 errors (= baseline); citations 8 = baseline, 0 introduced; docs written.
+
+**Goal**: turn the monogram-only live poster slots (LIMITATIONS 55.1 as originally written) into REAL artwork by proving — with disposable probes and no security compromise — that the ONE existing session WebView can retrieve poster bytes, then wiring a narrow, lifecycle-safe bridge from Coil to that session: no second WebView, no second Cloudflare mechanism, no polling, no `PosterImage` change, no scraper/download/streaming/persistence change.
+
+**Deliverables**:
+- [x] **Phase A feasibility gates**: 3/3 real poster URLs → genuine decodable `200 image/webp` bytes (555,410 / 230,288 / 533,954 B, `RIFF/WEBP` 2000x3000) through the existing session WebView with DEFAULT settings (no TLS interference, no trust-all, no `addJavascriptInterface`, no custom UA, no cookie logging, no permanent second WebView); CORS/cookie/root-`401` facts measured; probes deleted after use.
+- [x] **Phase B bridge (production)**: domain `PosterHostUrls` (typed gate + single-sourced 4 MB cap) / `PosterImageRetriever` / `PosterHostGateway`+`PosterHostResult` / `PosterImageValidator`; data `BitmapImageProbe` / `PosterImageRetrieverImpl` (disk cache → single-flight coalescing → shared page lock → bounded retry → validation → write-through) / `PosterImageFetcher`+`PosterFetchException` (claims only poster URLs; throws on failure so Coil never falls through to native OkHttp); gateway implementation in `AndroidCloudflareSession.fetchPosterBytes` (warm-up + JS fetch + chunked base64, host/redirect enforcement); wiring in `AppContainer` + `SingletonImageLoader.setSafe` in `Application.onCreate`; `PosterImage.kt` UNCHANGED.
+- [x] **Unit tests**: 38 new JVM tests (URL gate 9, validator 10, retriever 19 incl. coalescing, cancellation isolation, retry/backoff, cache hit/miss, in-flight cleanup, WebView-destroyed failure, concurrent duplicates); full suite **1333 tests / 0 failures**; caught a real production PNG sign-extension bug in the validator.
+- [x] **Device tests**: `PosterImageFetcherInstrumentedTest` **7/7** (factory gate, byte delivery, throw-on-failure, cancellation, memory-cache absorption, `ErrorResult` degradation, loopback still on the standard chain); `PosterHostGatewayDeviceTest` **2/2** (real posters → decode + in-session repeat, 6 non-poster rejections); `PosterArtworkLiveRenderTest` **5/5** — real artwork in Home rows (above/below fold), Details hero, fontScale 2, surface cycling; missing poster → monogram with the row still clickable; 6 PNGs saved to `poster-evidence/`.
+- [x] **Full instrumented battery**: **743 tests / 7 failures / 0 errors** — poster suites green inside the battery (fetcher 7/7, render 5/5, gateway rejection green); all 7 failures are live-backend environmental (`session-not-ready` / `Session should be established` / search `got 0` — the documented DECISIONS 171 class; no crashes, no app-side errors). The gateway live-poster test was green earlier in the same session with logged decode evidence (22:32) and failed only after the environment went app-wide Cloudflare-blocked; isolated re-runs immediately, at +12 min and at +30 min (00:14) all stayed blocked, and the block was proven EXTERNAL by device curl → **403 Cloudflare challenge on both the site root and the API** (plain search fails identically with zero poster code involved). The environment stayed blocked for ~40 minutes past the battery; no application change can lift a challenge page (AGENTS §16) — recorded as an environmental residual, not a test defect.
+- [x] **Lint**: `lintDebug` exit 0 — **0 errors, 30 findings = the 29 warnings + 1 hint baseline**, zero findings in any touched or new file.
+- [x] **Citation checker**: **8 problems, exactly the documented baseline, 0 introduced** (all cited lines predate this round; edits were append-only or at lines after the cited ones).
+- [x] **Docs**: DECISIONS 179; LIMITATIONS 55.1 corrected (+55.3 cross-reference); PARITY additive section; audit-doc R-1 status updated; this section.
+
+**Evidence**: DECISIONS 179; LIMITATIONS 55.1 corrected (+55.3 cross-reference); PARITY additive section; audit-doc R-1 status updated; 6 evidence PNGs on device in `poster-evidence/`.
+
+[Back to Index](README.md)
