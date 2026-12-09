@@ -3899,9 +3899,10 @@ playback mode.**
 
 ### 54.13 Home renders the "No downloads yet" guidance even when downloads exist (2026-11-29, DECISIONS 171)
 
-- **Limitation:** `HomeScreen.kt:192-207` shows the
-  `empty_downloads_guidance` TextButton unconditionally - observed live with 7
-  completed downloads present. Its code comment cites a SPEC "12.4" section,
+- **Limitation:** `HomeScreen.kt:406-434` shows the
+  `empty_downloads_guidance` row unconditionally - observed live with 7
+  completed downloads present (the composable receives only an `onClick` and
+  never inspects download state). Its code comment cites a SPEC "12.4" section,
   but SPEC.md contains no such text (searched: "No downloads yet", "downloads
   you start", "12.4", "guidance"), so the reference is stale.
 - **Why not fixed this round:** three instrumentation tests assert the exact
@@ -4008,5 +4009,92 @@ playback mode.**
   no status shown) and a missing/blank poster renders the monogram.
 - **Risk Level:** Low (both consumers degrade to "show less", never to a
   fabricated value - DECISIONS 176).
+
+[Back to Index](README.md)
+
+---
+
+## 56. Stitch parity residuals - data gaps and scope-guard deviations (2026-12-09)
+
+Rows H1/H2/H8/D5/D6/D7/D11/D4 of `docs/UI_PARITY_MATRIX.md`. Each one is a
+value the reference shows that this implementation deliberately does NOT
+fabricate, or a behavior outside the milestone's permitted scope. None of
+them is a rendering defect: everything the payload actually carries is
+rendered.
+
+### 56.1 Home result card - Japanese title and synopsis preview (matrix H1/H2/H11)
+
+- **Limitation:** the reference card shows a Japanese title under the title
+  (`body-sm`, tertiary, truncated) and a 2-line synopsis pinned to the card
+  bottom (`justify-between`). `SearchResultUi` has neither field.
+- **Why:** the `m=search` row does not carry them. The synopsis exists only
+  on the anime page, so rendering it per result would cost one request per
+  result row (AGENTS 10 forbids that) and the Japanese title is not in the
+  payload at all.
+- **Consequence:** the card is top-aligned instead of `justify-between`,
+  which follows from having no synopsis to pin (matrix H11).
+- **Risk Level:** Low (the card shows every field the source really ships;
+  nothing is invented - AGENTS 5).
+
+### 56.2 Bottom-nav Downloads badge (matrix H8)
+
+- **Limitation:** the reference shows a `min-w-16 h-16 bg-primary` count
+  pill on the Downloads tab; there is none.
+- **Why:** the badge means "active downloads", which requires wiring Room
+  download counts into the Home/nav ViewModel. The milestone's permitted
+  ViewModel scope is artwork and synopsis only.
+- **Risk Level:** Low (Downloads remains fully reachable and its screen is
+  unchanged; no wrong count is ever shown).
+
+### 56.3 Details top-bar bookmark is a navigation, not an in-place save (matrix D5)
+
+- **Limitation:** the reference bookmark is an `aria-pressed` save toggle
+  ("Saved" / "Add to watchlist") that persists per anime; ours navigates to
+  the Watchlist screen (content description `Open watchlist`).
+- **Why:** an in-place toggle needs watchlist-domain ViewModel/repository
+  state (read + write a saved flag for the current session), which is
+  outside this milestone's allowed scope.
+- **Risk Level:** Low (the watchlist itself works and is verified; the
+  deviation is a different interaction, not a broken one).
+
+### 56.4 Details hero metadata - year, score, type chips (matrix D6)
+
+- **Limitation:** the reference hero shows `TV · 2023 · 28 eps · 8.9`; the
+  Android hero shows only `N episodes` plus the real airing status.
+- **Why:** `AnimeInfo` (the details scan payload) carries no year, score or
+  content type. Adding them means model + parser + cache changes, which the
+  scope guard excludes (artwork and synopsis only).
+- **Risk Level:** Low (episode count and status - the two fields that ARE
+  shipped - are shown honestly).
+
+### 56.5 Details hero - Japanese title and genre chips (matrix D7)
+
+- **Limitation:** no JA title line and no genre chips render.
+- **Why:** neither field exists in the scan payload; fabricating them is
+  forbidden (AGENTS 5). The scroll-driven collapse already hides these
+  slots when they exist, so adding the fields later needs no layout change.
+- **Risk Level:** Low.
+
+### 56.6 Episode rows - Downloaded / Downloading state line (matrix D11)
+
+- **Limitation:** the reference row shows a `success`/`info` state line with
+  an icon for downloaded/downloading episodes; Details rows do not.
+- **Why:** that requires wiring Room download state into the Details
+  episode list - a ViewModel/data change outside this milestone's scope.
+  Download states remain fully surfaced on the Downloads screen, unchanged.
+- **Risk Level:** Low (no state is hidden from the app; it is simply not
+  duplicated onto this screen).
+
+### 56.7 Details top bar keeps the batch entry icon (matrix D4)
+
+- **Deviation:** the reference top bar is back + title + bookmark only; the
+  Android overview bar also carries the `Select episodes` (List) action.
+- **Why it was KEPT after evaluation:** `AnimeDetailsBatchScreenTest:185/195`
+  pins that action as the non-batch bar control, and the hero's `Batch
+  select` button is hidden whenever `title == null` (metadata lookup failed
+  while the release scan succeeded), so removing it would remove the only
+  batch entry in that state.
+- **Risk Level:** Low (one extra 48dp target; the batch flow itself is
+  unchanged and verified).
 
 [Back to Index](README.md)

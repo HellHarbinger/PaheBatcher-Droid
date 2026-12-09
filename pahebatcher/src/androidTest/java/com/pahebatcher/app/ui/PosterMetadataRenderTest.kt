@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -35,6 +35,7 @@ import com.pahebatcher.app.ui.mapper.SearchResultUi
 import com.pahebatcher.app.ui.theme.PaheBatcherTheme
 import com.pahebatcher.app.ui.watchlist.WatchlistScreen
 import com.pahebatcher.app.ui.watchlist.WatchlistUiState
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -63,10 +64,10 @@ import java.net.ServerSocket
  *    telemetry token (`· Finished · …`); an absent/unrecognized status
  *    renders NO token and never the literal "Unknown"; the Details hero
  *    renders the full source label (`· 220 episodes · Finished Airing`).
- *  * **R-3 synopsis** — the collapsible `SYNOPSIS` section exists only when
- *    real description text exists (no section at all otherwise), the pinned
- *    toggle flips the expand flag both ways (icon description flips with it),
- *    and the toggle is a 48dp touch target.
+ *  * **R-3 synopsis** — the hero renders the source's description BESIDE
+ *    the poster only when real text exists (no node at all otherwise),
+ *    content-driven with no line clamp while expanded, hidden by the
+ *    scroll-driven hero collapse; there is no separate toggle section.
  *  * **R-4 preference line** — Watchlist rows render `1080p · JPN` from the
  *    persisted quality/audio values and render NO line when neither part is
  *    renderable (never `0p`, never a stray `·`).
@@ -129,7 +130,7 @@ class PosterMetadataRenderTest {
         }
     }
 
-    private fun setDetails(onToggleSynopsis: () -> Unit = {}) {
+    private fun setDetails() {
         composeRule.setContent {
             PaheBatcherTheme {
                 AnimeDetailsScreen(
@@ -139,7 +140,6 @@ class PosterMetadataRenderTest {
                     onSelectEpisode = {},
                     onRetryResolution = {},
                     onDownload = {},
-                    onToggleSynopsis = onToggleSynopsis,
                 )
             }
         }
@@ -575,6 +575,88 @@ class PosterMetadataRenderTest {
         composeRule.onNodeWithContentDescription("Bleach poster").assertIsDisplayed()
     }
 
+    @Test
+    fun homeScoreSegmentIsTintedInfoTertiaryWhileTheLeadingTokensStaySecondary() {
+        searchState = SearchUiState(
+            query = "naruto",
+            results = listOf(
+                homeResult(
+                    session = "sess-naruto",
+                    title = "Naruto",
+                    poster = PosterUiState.Placeholder("Naruto"),
+                    status = AnimeStatus.FINISHED_AIRING,
+                    type = "TV",
+                    year = 2002,
+                    episodes = 220,
+                    score = "8.5",
+                ),
+            ),
+        )
+        setHome()
+
+        // H3 — the reference splits this ONE line by token colour: `· 8.9`
+        // carries `text-info` (#4DE4E8 = tertiary) and everything before it
+        // stays secondary (#A1A1B0 = onSurfaceVariant). The line is still a
+        // single semantics node (measured, not assumed), so the text contract
+        // asserted above is untouched.
+        val line = "· Finished · 2002 · 220 eps · 8.5"
+        val pixels = composeRule.onNodeWithText(line).captureToImage().toPixelMap()
+
+        val leadingCutoff = pixels.width / 2
+        var tertiaryPixels = 0
+        var tertiaryInTheLeadingHalf = 0
+        var secondaryPixels = 0
+        var paintedInTheLeadingHalf = 0
+        var y = 0
+        while (y < pixels.height) {
+            var x = 0
+            while (x < pixels.width) {
+                val c = pixels[x, y]
+                if (c.alpha > 0.3f) {
+                    // Tolerant colour classes: anti-aliased glyph edges blend
+                    // toward the card, so the core hue is matched loosely but
+                    // the two tokens can never be confused with each other
+                    // (#4DE4E8 has red 0.30, #A1A1B0 has red 0.63).
+                    val isTertiary = c.red < 0.5f && c.green > 0.6f && c.blue > 0.6f
+                    val isSecondary = c.red in 0.4f..0.8f &&
+                        c.green in 0.4f..0.8f &&
+                        c.blue in 0.45f..0.85f &&
+                        abs(c.red - c.green) < 0.1f &&
+                        c.blue > c.red
+                    if (isTertiary) {
+                        tertiaryPixels++
+                        if (x < leadingCutoff) tertiaryInTheLeadingHalf++
+                    }
+                    if (isSecondary) secondaryPixels++
+                    if (x < leadingCutoff) paintedInTheLeadingHalf++
+                }
+                x++
+            }
+            y++
+        }
+
+        assertTrue(
+            "the score segment must paint in info/tertiary (#4DE4E8) — " +
+                "found $tertiaryPixels tinted pixels",
+            tertiaryPixels > 0,
+        )
+        assertTrue(
+            "the tint must NOT leak into the leading status/year/episode " +
+                "tokens — found $tertiaryInTheLeadingHalf tertiary pixels in " +
+                "the leading half",
+            tertiaryInTheLeadingHalf == 0,
+        )
+        assertTrue(
+            "the leading tokens must still paint in secondary (#A1A1B0) — " +
+                "found $secondaryPixels secondary pixels",
+            secondaryPixels > 0,
+        )
+        assertTrue(
+            "the leading half of the telemetry line rendered nothing",
+            paintedInTheLeadingHalf > 0,
+        )
+    }
+
     // -----------------------------------------------------------------------
     // R-1 + R-2 + R-3 — Details hero & synopsis
     // -----------------------------------------------------------------------
@@ -617,9 +699,8 @@ class PosterMetadataRenderTest {
                 it.startsWith("·") || it.contains("Airing") || it.contains("Unknown")
             },
         )
-        // R-3: no synopsis text → no section, no toggle, no empty box.
-        composeRule.onNodeWithTag("synopsis_toggle").assertDoesNotExist()
-        composeRule.onNodeWithTag("synopsis_body").assertDoesNotExist()
+        // R-3: no synopsis text → no hero synopsis, no empty box.
+        composeRule.onNodeWithTag("hero_synopsis").assertDoesNotExist()
         assertTrue(
             "no SYNOPSIS label may render without real text: $texts",
             texts.none { it.contains("SYNOPSIS") },
@@ -627,75 +708,65 @@ class PosterMetadataRenderTest {
     }
 
     @Test
-    fun synopsisExpandsAndCollapsesThroughThePinnedToggle() {
+    fun fullSynopsisRendersBesideThePosterAsContentDrivenHeroText() {
         detailsState = detailsFixture(synopsis = longSynopsis)
-        setDetails(
-            onToggleSynopsis = {
-                detailsState = detailsState.copy(
-                    synopsisExpanded = !detailsState.synopsisExpanded,
-                )
-            },
-        )
+        setDetails()
 
-        // Collapsed default: the section exists with its 3-line clamp and the
-        // expand affordance; the body is real text, always present.
-        composeRule.onNodeWithTag("synopsis_toggle").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Expand synopsis").assertIsDisplayed()
-        val body = composeRule.onNodeWithTag("synopsis_body")
-        body.assertIsDisplayed()
-        val collapsedHeight = body.fetchSemanticsNode().touchBoundsInRoot.height
-
-        // Expand → the flag flips, the icon description flips with it, and
-        // the body really grows (the long fixture is far beyond 3 lines).
-        composeRule.onNodeWithTag("synopsis_toggle").performClick()
-        composeRule.onNodeWithContentDescription("Collapse synopsis").assertIsDisplayed()
+        // The hero carries the synopsis BESIDE the poster, content-driven:
+        // the whole text renders (a 3-line clamp would sit far under the
+        // 160dp poster) — and the old toggle section is gone for good.
+        val body = composeRule.onNodeWithTag("hero_synopsis")
+        body.assertExists()
         composeRule.onNodeWithContentDescription("Expand synopsis").assertDoesNotExist()
-        composeRule.onNodeWithTag("synopsis_body").assertIsDisplayed()
-        val expandedHeight = body.fetchSemanticsNode().touchBoundsInRoot.height
-        assertTrue(
-            "expanding must reveal more of the synopsis " +
-                "(collapsed=${collapsedHeight}px expanded=${expandedHeight}px)",
-            expandedHeight > collapsedHeight,
-        )
-
-        // Collapse again → back to the clamp, no residual state.
-        composeRule.onNodeWithTag("synopsis_toggle").performClick()
-        composeRule.onNodeWithContentDescription("Expand synopsis").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Collapse synopsis").assertDoesNotExist()
-        val recollapsedHeight = body.fetchSemanticsNode().touchBoundsInRoot.height
-        assertTrue(
-            "collapsing must return to the 3-line clamp " +
-                "(collapsed=${collapsedHeight}px recollapsed=${recollapsedHeight}px)",
-            recollapsedHeight <= collapsedHeight,
+        composeRule.onNodeWithTag("synopsis_toggle").assertDoesNotExist()
+
+        val bodyHeight = body.fetchSemanticsNode().boundsInRoot.height
+        val posterHeight = composeRule
+            .onNodeWithContentDescription("Naruto poster")
+            .fetchSemanticsNode()
+            .boundsInRoot.height
+
+        // Content-driven, MEASURED: the node must carry the entire fixture
+        // text — a 3-line clamp would truncate it — and be far taller than a
+        // 3-line block could ever be (3 lines of bodySmall ≈ 114px here, vs
+        // the 420px poster; anything over half the poster cannot be a clamp).
+        // The poster is the layout companion, not a ruler: a full synopsis is
+        // allowed to be shorter than the 160dp poster.
+        val rendered = body.fetchSemanticsNode().config[SemanticsProperties.Text]
+            .first().text
+        assertEquals(
+            "the ENTIRE synopsis must render — nothing clamped, nothing dropped",
+            longSynopsis,
+            rendered,
         )
+        assertTrue(
+            "the expanded hero synopsis must be content-driven, not clamped " +
+                "(body=${bodyHeight}px vs poster=${posterHeight}px)",
+            bodyHeight > posterHeight / 2,
+        )
+        assertTrue(
+            "the synopsis block must be a substantial multi-line body",
+            bodyHeight > with(composeRule.density) { 100.dp.toPx() },
+        )
+        // The rest of the hero is untouched by the synopsis.
+        composeRule.onNodeWithContentDescription("Naruto poster").assertIsDisplayed()
     }
 
     @Test
-    fun synopsisWithoutRealTextRendersNoSectionAtAll() {
+    fun synopsisWithoutRealTextRendersNothingInTheHero() {
         detailsState = detailsFixture(synopsis = null)
         setDetails()
 
-        // No description text → the section simply does not exist (no
+        // No description text → the hero simply shows no synopsis (no
         // placeholder copy, no empty box, no error line).
-        composeRule.onNodeWithTag("synopsis_toggle").assertDoesNotExist()
-        composeRule.onNodeWithTag("synopsis_body").assertDoesNotExist()
+        composeRule.onNodeWithTag("hero_synopsis").assertDoesNotExist()
         assertTrue(
             "no SYNOPSIS label may render without real text",
             composeRule.allTexts().none { it.contains("SYNOPSIS") },
         )
         // The rest of the loaded screen is unaffected.
         composeRule.onNodeWithContentDescription("Naruto poster").assertIsDisplayed()
-    }
-
-    @Test
-    fun synopsisToggleIsA48dpTouchTarget() {
-        detailsState = detailsFixture(synopsis = longSynopsis)
-        setDetails()
-
-        val toggle = composeRule.onNodeWithTag("synopsis_toggle").fetchSemanticsNode()
-        assertMin48dp("synopsis toggle", toggle)
-        // It is a real button, not a decorative label.
-        composeRule.onNodeWithTag("synopsis_toggle").assertIsDisplayed()
     }
 
     // -----------------------------------------------------------------------
@@ -755,9 +826,10 @@ class PosterMetadataRenderTest {
         composeRule
             .onNodeWithText("· 220 episodes · Finished Airing")
             .assertIsDisplayed()
-        // The synopsis section stays reachable and displayed.
-        composeRule.onNodeWithTag("synopsis_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("synopsis_body").assertIsDisplayed()
+        // The hero synopsis exists beside the poster at 2× — the full text
+        // may extend below the fold (content-driven, never clamped), so the
+        // contract asserted here is presence, not full visibility.
+        composeRule.onNodeWithTag("hero_synopsis").assertExists()
     }
 
     @Test
@@ -782,18 +854,5 @@ class PosterMetadataRenderTest {
         composeRule
             .onNodeWithText("· Finished · 2002 · 220 eps · 8.5")
             .assertIsDisplayed()
-    }
-
-    // -----------------------------------------------------------------------
-
-    /** §21.5 — the effective input area of [node] must reach 48×48dp. */
-    private fun assertMin48dp(label: String, node: SemanticsNode) {
-        val bounds = node.touchBoundsInRoot
-        val widthDp = with(composeRule.density) { bounds.width.toDp().value }
-        val heightDp = with(composeRule.density) { bounds.height.toDp().value }
-        assertTrue(
-            "$label must be a ≥48dp touch target (was ${widthDp}×${heightDp}dp)",
-            widthDp >= 47.9f && heightDp >= 47.9f,
-        )
     }
 }

@@ -4,6 +4,14 @@ import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,7 +81,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -84,6 +96,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.pahebatcher.app.domain.download.EnqueueOutcome
 import com.pahebatcher.app.domain.download.FailureCategory
 import com.pahebatcher.app.domain.model.AnimeStatus
@@ -94,6 +109,7 @@ import com.pahebatcher.app.domain.util.EpisodePaging
 import com.pahebatcher.app.domain.util.StringUtils
 import com.pahebatcher.app.ui.common.OfflineBanner
 import com.pahebatcher.app.ui.common.PosterImage
+import com.pahebatcher.app.ui.common.isLoadablePosterUrl
 import com.pahebatcher.app.ui.common.SectionLabel
 import com.pahebatcher.app.ui.common.SkeletonLine
 import com.pahebatcher.app.ui.common.StatusChip
@@ -107,6 +123,7 @@ import com.pahebatcher.app.ui.common.StitchTopBar
 import com.pahebatcher.app.ui.common.SweepTrack
 import com.pahebatcher.app.ui.common.TelemetrySmall
 import com.pahebatcher.app.ui.common.TelemetryText
+import com.pahebatcher.app.ui.common.rememberReduceMotion
 import com.pahebatcher.app.ui.common.skeletonPulse
 import com.pahebatcher.app.ui.home.ErrorPanel
 import com.pahebatcher.app.ui.mapper.PosterLoadStatus
@@ -117,6 +134,7 @@ import com.pahebatcher.app.ui.preview.previewBatchAudioOverrideState
 import com.pahebatcher.app.ui.preview.previewBatchSelectingState
 import com.pahebatcher.app.ui.preview.previewDetailsLoadedState
 import com.pahebatcher.app.ui.preview.previewDetailsLoadingState
+import com.pahebatcher.app.ui.preview.previewEpisode
 import com.pahebatcher.app.ui.preview.previewResolutionErrorState
 import com.pahebatcher.app.ui.preview.previewResolutionResolvedState
 import com.pahebatcher.app.ui.preview.previewResolutionResolvingState
@@ -242,9 +260,6 @@ fun AnimeDetailsScreen(
     // screen. The screen only hands the tap over — every gate (in-flight,
     // completed result, target bound, offline) lives in the ViewModel.
     onRetryProbe: () -> Unit = {},
-    // R-3: expand/collapse the SYNOPSIS section. Stateless flip handed straight
-    // to the ViewModel's UiState flag (no scan, no request, no other state).
-    onToggleSynopsis: () -> Unit = {},
 ) {
     // DECISIONS 93.2: both back paths (system gesture AND the top-bar icon)
     // route through the same warning while a batch is running. The warning's
@@ -321,6 +336,24 @@ fun AnimeDetailsScreen(
     val episodeListState = rememberLazyListState()
     LaunchedEffect(uiState.batchMode, uiState.currentPage) {
         if (uiState.batchMode) episodeListState.scrollToItem(0)
+    }
+
+    // Compose spec §7 line 173: once the EPISODE LIST has scrolled past
+    // 24.dp the hero collapses — poster 112×160 → 48×64, the synopsis (and
+    // the Japanese title / genre tags, whenever the source ever supplies
+    // them) hides, vertical spacing tightens; the actions and the audio
+    // selector stay pinned above the list. Driven by the ONE existing list
+    // state (no second scroll state), and the flip is pure presentation:
+    // no request, no ViewModel state. `firstVisibleItemIndex > 0` covers
+    // every position past the first item, where an in-item offset alone
+    // could read small again.
+    val density = LocalDensity.current
+    val heroCollapsed by remember(density, episodeListState) {
+        derivedStateOf {
+            episodeListState.firstVisibleItemIndex > 0 ||
+                episodeListState.firstVisibleItemScrollOffset >
+                with(density) { 24.dp.roundToPx() }
+        }
     }
 
     // Stitch overview: the selection count lives on the contextual bar while
@@ -457,15 +490,18 @@ fun AnimeDetailsScreen(
 
         // ------------------------------------------------------------------
         // Stitch overview hero — poster slot + real title + the source's own
-        // episode count and airing status, then the two mockup actions over
-        // EXISTING callbacks (batch mode / first-episode selection).
+        // episode count and airing status, the FULL synopsis beside the
+        // poster, then the two mockup actions over EXISTING callbacks
+        // (batch mode / first-episode selection).
         //
         // R-1/R-2/R-3: the hero poster carries the parsed URL (monogram when
-        // absent), the telemetry line carries the source's own status, and the
-        // collapsible SYNOPSIS section renders ONLY when the scan really
-        // produced description text — never a placeholder (AGENTS §5). The
-        // mockup's native title, year, score and genre chips remain without a
-        // field and are never fabricated.
+        // absent), the telemetry line carries the source's own status, and
+        // the synopsis renders ONLY when the scan really produced
+        // description text — never a placeholder (AGENTS §5), content-driven
+        // with no line clamp while the hero is expanded, hidden by the
+        // scroll-driven collapse (spec §7 line 173). The mockup's native
+        // title, year, score and genre chips remain without a field and are
+        // never fabricated.
         //
         // The mockup's BATCH screen starts at the controls panel (no hero), so
         // selection mode — which owns the contextual bar — owns the content
@@ -483,6 +519,8 @@ fun AnimeDetailsScreen(
                 ),
                 status = uiState.status,
                 episodeTotal = uiState.apiTotal,
+                synopsis = uiState.synopsis,
+                collapsed = heroCollapsed,
                 showActions = !uiState.loading,
                 batchEnabled = uiState.episodes.isNotEmpty() &&
                     !uiState.batchRunning,
@@ -490,17 +528,6 @@ fun AnimeDetailsScreen(
                 onToggleBatch = onToggleBatchMode,
                 onStreamFirst = onSelectEpisode,
             )
-            // R-3 — collapsed/expanded SYNOPSIS under the hero. Gated on the
-            // real text alone: no synopsis → no section, no empty box, no
-            // error line; the expand flag is ViewModel state that paging and
-            // resolution never touch.
-            uiState.synopsis?.let { synopsis ->
-                SynopsisSection(
-                    synopsis = synopsis,
-                    expanded = uiState.synopsisExpanded,
-                    onToggle = onToggleSynopsis,
-                )
-            }
         }
 
         // 11.5E-3: the resolution panel exists ONLY while an episode is selected
@@ -544,28 +571,22 @@ fun AnimeDetailsScreen(
             // is gone rather than rendered empty.
         }
 
-        // Lazy-loading slice (requirement 4) — the visible APP page. Rendered
-        // only when the listing really spans more than one of them, so a
-        // single-page title (and every response with no usable paginator)
-        // shows no pager at all, exactly as before this slice. The count is the
-        // APP page count, not the API's page count: a 250-episode title is
-        // three pages of 100, even though the server answers in windows of 30.
-        if ((appPageCountOf(uiState) ?: 0) > 1) {
-            PageBar(
-                page = uiState.currentPage,
-                lastPage = appPageCountOf(uiState) ?: 1,
-                total = uiState.apiTotal,
-                loading = uiState.pageLoading,
-                enabled = !uiState.batchRunning,
-                onGoToPage = onGoToPage,
-            )
-        }
+        // (The episode pagination bar renders BELOW the content branches —
+        // spec §7 line 173: pinned directly above the 80.dp bottom nav.)
 
         when {
-            uiState.error != null -> ErrorPanel(
-                message = uiState.error,
-                onRetry = onRetry,
-            )
+            uiState.error != null -> Box(
+                // weight() keeps this branch from consuming the space the
+                // pinned pagination bar needs at the very bottom.
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                ErrorPanel(
+                    message = uiState.error,
+                    onRetry = onRetry,
+                )
+            }
 
             uiState.loading -> Column(
                 modifier = Modifier
@@ -622,13 +643,21 @@ fun AnimeDetailsScreen(
             // for reports its own reason and offers its own retry, while every
             // other loaded page keeps working. Scoped deliberately AFTER the
             // whole-screen `error` above, which stays the stronger claim.
-            uiState.pageError != null -> ErrorPanel(
-                message = uiState.pageError,
-                onRetry = { onGoToPage(uiState.currentPage) },
-            )
+            uiState.pageError != null -> Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                ErrorPanel(
+                    message = uiState.pageError,
+                    onRetry = { onGoToPage(uiState.currentPage) },
+                )
+            }
 
             pageEpisodes.isEmpty() && uiState.pageLoading -> Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
@@ -637,7 +666,9 @@ fun AnimeDetailsScreen(
             }
 
             pageEpisodes.isEmpty() -> Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -760,6 +791,28 @@ fun AnimeDetailsScreen(
                     )
                 }
             }
+        }
+
+        // Lazy-loading slice (requirement 4) — the visible APP page. Rendered
+        // only when the listing really spans more than one of them, so a
+        // single-page title (and every response with no usable paginator)
+        // shows no pager at all, exactly as before this slice. The count is the
+        // APP page count, not the API's page count: a 250-episode title is
+        // three pages of 100, even though the server answers in windows of 30.
+        //
+        // Compose spec §7 line 173: it is the LAST slot of the screen —
+        // directly above the 80.dp bottom NavigationBar — so Prev / page
+        // numbers / Next stay reachable while ANY branch renders (list,
+        // loading, empty, error), and it never scrolls away with the list.
+        if ((appPageCountOf(uiState) ?: 0) > 1) {
+            PageBar(
+                page = uiState.currentPage,
+                lastPage = appPageCountOf(uiState) ?: 1,
+                total = uiState.apiTotal,
+                loading = uiState.pageLoading,
+                enabled = !uiState.batchRunning,
+                onGoToPage = onGoToPage,
+            )
         }
     }
 
@@ -1213,8 +1266,10 @@ private fun EpisodeRow(
             modifier = Modifier.padding(
                 start = if (batchMode) StitchSpacing.xs else StitchSpacing.md,
                 end = StitchSpacing.xs,
-                top = StitchSpacing.sm,
-                bottom = StitchSpacing.sm,
+                // Reference anatomy: overview rows are `py-xs`, batch rows
+                // `py-sm` (`anime_details_*` HTML) — matched per mode.
+                top = if (batchMode) StitchSpacing.sm else StitchSpacing.xs,
+                bottom = if (batchMode) StitchSpacing.sm else StitchSpacing.xs,
             ),
             horizontalArrangement = Arrangement.spacedBy(StitchSpacing.md),
         ) {
@@ -1228,29 +1283,14 @@ private fun EpisodeRow(
                         checkedColor = MaterialTheme.colorScheme.primary,
                     ),
                 )
-            }
-            // Mockup `w-16 h-10 rounded-xs bg-surface-3 border border-divider`
-            // number tile.
-            Box(
-                modifier = Modifier
-                    .size(width = 64.dp, height = 40.dp)
-                    .clip(StitchShape.xs)
-                    .background(
-                        MaterialTheme.colorScheme.surfaceVariant,
-                        StitchShape.xs,
-                    )
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant,
-                        StitchShape.xs,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                TelemetryText(
-                    text = episode.epStr,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
+                // Mockup batch rows carry the state icon + telemetry number,
+                // never snapshot art (`anime_details_batch_selection`).
+                NumberTile(epStr = episode.epStr)
+            } else {
+                // A1 — mockup `w-16 h-10 object-cover rounded-xs border
+                // divider` media frame: the live release snapshot when the
+                // source ships one, the numbered tile otherwise.
+                EpisodeSnapshotSlot(episode = episode)
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1392,6 +1432,109 @@ private fun EpisodeRow(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The batch row's 64×40 numbered tile — mockup
+ * `w-16 h-10 rounded-xs bg-surface-3 border border-divider` with the episode
+ * number centred. Batch rows never carry snapshot art (the reference batch
+ * screen shows state icon + number), so this tile is the batch-mode slot.
+ */
+@Composable
+private fun NumberTile(epStr: String) {
+    Box(
+        modifier = Modifier
+            .size(width = 64.dp, height = 40.dp)
+            .clip(StitchShape.xs)
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant,
+                StitchShape.xs,
+            )
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant,
+                StitchShape.xs,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        TelemetryText(
+            text = epStr,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * A1 — the overview row's 64×40 media frame: the LIVE `data[].snapshot`
+ * frame when the release ships one (verified host, requested only through
+ * the gated session-WebView poster path), otherwise the numbered tile.
+ *
+ * Contract (mirrors [PosterImage]):
+ * * the numbered fallback is ALWAYS composed underneath — it shows while the
+ *   frame loads and remains when the load fails: no broken-image icon, no
+ *   shimmer, no fake progress (AGENTS §5);
+ * * decode is bounded to the slot, so a large frame never lands full-size in
+ *   a list row; crossfade is off, so a loaded frame never blends with the
+ *   number;
+ * * the image is decorative (`contentDescription = null`) — the row's merged
+ *   semantics keep saying "Episode N" exactly as before, and a recycled row
+ *   can never show another episode's frame (Coil keys on the model);
+ * * a snapshot URL that is not a real http(s) URL is never requested at all
+ *   (same [isLoadablePosterUrl] contract as [PosterImage] — the host policy
+ *   itself lives at the fetcher factory, so an `i.animepahe.pw` frame takes
+ *   the verified session-WebView path and any other host keeps Coil's
+ *   existing pipeline byte-for-byte; §10: no doomed requests).
+ */
+@Composable
+private fun EpisodeSnapshotSlot(episode: EpisodeInfo) {
+    val snapshot = episode.snapshot
+        ?.trim()
+        ?.takeIf { isLoadablePosterUrl(it) }
+    Box(
+        modifier = Modifier
+            .size(width = 64.dp, height = 40.dp)
+            // The row's `selectable` merges descendants, so pixel tests reach
+            // this slot through the unmerged tree (same pattern as the row tag).
+            .testTag("episode_snapshot_slot")
+            .clip(StitchShape.xs)
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant,
+                StitchShape.xs,
+            )
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant,
+                StitchShape.xs,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        TelemetryText(
+            text = episode.epStr,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (snapshot != null) {
+            val context = LocalContext.current
+            val density = LocalDensity.current
+            val request = remember(snapshot) {
+                ImageRequest.Builder(context)
+                    .data(snapshot)
+                    .size(
+                        width = with(density) { 64.dp.roundToPx() },
+                        height = with(density) { 40.dp.roundToPx() },
+                    )
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
         }
     }
 }
@@ -2330,11 +2473,28 @@ private fun AudioContextSelector(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 audios.forEach { audio ->
+                    val isSelected = audio == selectedAudio
                     StitchChipButton(
                         text = audio.uppercase(),
                         onClick = { onSelect(audio) },
-                        selected = audio == selectedAudio,
+                        selected = isSelected,
                         enabled = enabled,
+                        // D12 — the reference marks the SELECTED variant with
+                        // the `check` glyph inside the pill (`code.html:429`);
+                        // the unselected chip hides it (`:435`).
+                        leadingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme
+                                        .onPrimaryContainer,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier
                             .padding(end = StitchSpacing.xs)
@@ -2391,6 +2551,8 @@ private fun DetailsHero(
     poster: PosterUiState,
     status: AnimeStatus?,
     episodeTotal: Int?,
+    synopsis: String?,
+    collapsed: Boolean,
     showActions: Boolean,
     batchEnabled: Boolean,
     firstEpisode: EpisodeInfo?,
@@ -2398,24 +2560,45 @@ private fun DetailsHero(
     onStreamFirst: (EpisodeInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Compose spec §7 line 173: the collapse is animated (poster shrink +
+    // synopsis hide + tighter spacing) and explicitly honours reduced
+    // motion — `snap()` / no transition instead of the springs.
+    val reduceMotion = rememberReduceMotion()
+    val posterWidth by animateDpAsState(
+        targetValue = if (collapsed) 48.dp else 112.dp,
+        animationSpec = if (reduceMotion) snap() else spring(),
+        label = "heroPosterWidth",
+    )
+    val posterHeight by animateDpAsState(
+        targetValue = if (collapsed) 64.dp else 160.dp,
+        animationSpec = if (reduceMotion) snap() else spring(),
+        label = "heroPosterHeight",
+    )
+    val verticalPadding by animateDpAsState(
+        targetValue = if (collapsed) StitchSpacing.sm else StitchSpacing.md,
+        animationSpec = if (reduceMotion) snap() else spring(),
+        label = "heroVerticalPadding",
+    )
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
                     horizontal = StitchSpacing.lg,
-                    vertical = StitchSpacing.md,
+                    vertical = verticalPadding,
                 ),
             horizontalArrangement = Arrangement.spacedBy(StitchSpacing.md),
         ) {
             // R-1 poster slot: real artwork when the parsed URL exists, the
             // honest title-initial monogram otherwise — one component, one
-            // `"<title> poster"` contract for every state.
+            // `"<title> poster"` contract for every state. The slot animates
+            // 112×160 → 48×64 with the collapse (spec §7 line 173).
             PosterImage(
                 poster = poster,
                 title = title,
-                width = 112.dp,
-                height = 160.dp,
+                width = posterWidth,
+                height = posterHeight,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -2440,6 +2623,37 @@ private fun DetailsHero(
                         maxLines = 1,
                     )
                 }
+                // R-3 (spec §7 line 173): the FULL synopsis beside the
+                // poster — content-driven, never clamped while expanded —
+                // rendered ONLY for real description text (no section, no
+                // empty box, no placeholder when the source ships none) and
+                // hidden by the scroll-driven collapse. The Japanese title
+                // and genre tags would sit here too, but the scan payload
+                // carries neither field and they are never fabricated.
+                AnimatedVisibility(
+                    visible = !collapsed && synopsis != null,
+                    enter = if (reduceMotion) {
+                        EnterTransition.None
+                    } else {
+                        expandVertically()
+                    },
+                    exit = if (reduceMotion) {
+                        ExitTransition.None
+                    } else {
+                        shrinkVertically()
+                    },
+                ) {
+                    Text(
+                        text = synopsis.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = Int.MAX_VALUE,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = StitchSpacing.xs)
+                            .testTag("hero_synopsis"),
+                    )
+                }
             }
         }
         if (showActions) {
@@ -2447,7 +2661,7 @@ private fun DetailsHero(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = StitchSpacing.lg, end = StitchSpacing.lg)
-                    .padding(bottom = StitchSpacing.md),
+                    .padding(bottom = verticalPadding),
                 horizontalArrangement = Arrangement.spacedBy(StitchSpacing.sm),
             ) {
                 StitchButton(
@@ -2482,72 +2696,6 @@ private fun DetailsHero(
                 }
             }
         }
-    }
-}
-
-/**
- * R-3 — the collapsible `SYNOPSIS` section under the hero (the editorial
- * block the Stitch mockup sketches with `line-clamp-3`).
- *
- * Honest by construction:
- * * it is rendered ONLY when real description text exists (the caller gates
- *   on `uiState.synopsis != null`) — no placeholder copy, no empty section,
- *   no error line; a scan that produced no synopsis simply has no section;
- * * the collapsed state clamps to 3 lines with ellipsis (the mockup's
- *   `line-clamp-3`), the expanded state shows the full text — the flag is
- *   ViewModel state, so it survives recomposition and navigation;
- * * the toggle only flips that flag — no request, no scan interaction, so
- *   the section's presentation is independent of the episode scan.
- *
- * Genres are deliberately NOT rendered this milestone (audit: "genres not
- * displayed" — more data ≠ more cards).
- */
-@Composable
-private fun SynopsisSection(
-    synopsis: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = StitchSpacing.lg),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                // 48dp toggle target (§21.5) — the whole header row is the hit area.
-                .heightIn(min = 48.dp)
-                .clip(StitchShape.xs)
-                .clickable(onClick = onToggle, role = Role.Button)
-                .testTag("synopsis_toggle"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionLabel(
-                text = "SYNOPSIS",
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp
-                else Icons.Filled.KeyboardArrowDown,
-                contentDescription = if (expanded) "Collapse synopsis"
-                else "Expand synopsis",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text(
-            text = synopsis,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            // Collapsed = the mockup's 3-line clamp; expanded = everything.
-            maxLines = if (expanded) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = StitchSpacing.md)
-                .testTag("synopsis_body"),
-        )
     }
 }
 
@@ -2769,6 +2917,128 @@ internal fun ResolutionFailedPreview() {
             onRetry = {},
             onDownload = {},
             onStream = {},
+        )
+    }
+}
+
+// --- Episode row artwork (A1) ----------------------------------------------
+
+/**
+ * The overview row rendering the LIVE `data[].snapshot` frame. The URL is a
+ * real frame captured from the release payload on 2026-12-09 (verified
+ * `200 image/webp 600×338` through the session bridge) — never a fabricated
+ * value (AGENTS §5). In the preview sandbox the load fails silently and the
+ * numbered tile shows, which is exactly the production failure contract.
+ */
+@Preview(
+    name = "Episode row - snapshot artwork",
+    showBackground = true,
+    widthDp = 411,
+)
+@Composable
+internal fun EpisodeRowArtworkPreview() {
+    PreviewScaffold {
+        EpisodeRow(
+            episode = previewEpisode(1f).copy(
+                snapshot = "https://i.animepahe.pw/uploads/snapshots/807/" +
+                    "80781666d15cb43eb2892191a9b66ad07688aeae40319e02a9f12203223b3d44.sm.webp",
+            ),
+            selected = false,
+            onSelect = {},
+        )
+    }
+}
+
+/** The row when the source ships no snapshot — the numbered fallback tile. */
+@Preview(
+    name = "Episode row - numbered fallback",
+    showBackground = true,
+    widthDp = 411,
+)
+@Composable
+internal fun EpisodeRowFallbackPreview() {
+    PreviewScaffold {
+        EpisodeRow(
+            episode = previewEpisode(2f),
+            selected = false,
+            onSelect = {},
+        )
+    }
+}
+
+// --- Hero synopsis + scroll collapse (R-3, spec §7 line 173) ---------------
+
+/**
+ * A long, REAL description (the live Frieren page shipped 422 characters)
+ * rendered beside the poster: content-driven with no line clamp, so the text
+ * runs on under the metadata line exactly as the expanded hero does before
+ * any scroll. The old `SYNOPSIS` toggle section is gone by design.
+ */
+@Preview(
+    name = "Details hero - expanded, long synopsis",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 891,
+)
+@Composable
+internal fun DetailsHeroExpandedLongSynopsisPreview() {
+    val state = previewDetailsLoadedState().copy(
+        synopsis = "A lighthouse keeper's daughter maps the ash storms that " +
+            "buried the old capital, one surviving ledger at a time, while " +
+            "the last cartographers argue over who inherits the sky. " +
+            "Every chapter follows a different expedition north, and each " +
+            "one returns with a slightly different account of what melted " +
+            "the glass sea. ".repeat(3),
+    )
+    PreviewScaffold {
+        AnimeDetailsScreen(
+            uiState = state,
+            onBack = {},
+            onRetry = {},
+            onSelectEpisode = {},
+            onRetryResolution = {},
+            onDownload = {},
+        )
+    }
+}
+
+/**
+ * The SAME hero after the episode list has scrolled past the 24dp threshold:
+ * poster 112×160 → 48×64, tighter vertical padding and the synopsis hidden
+ * (the JA title and genre chips would sit here too, but the scan payload
+ * carries neither field and they are never fabricated). Previewed directly
+ * because a static frame cannot scroll — the collapse itself is driven by
+ * `derivedStateOf` over the episode list's existing scroll state in
+ * [AnimeDetailsScreen].
+ */
+@Preview(
+    name = "Details hero - collapsed",
+    showBackground = true,
+    widthDp = 411,
+)
+@Composable
+internal fun DetailsHeroCollapsedPreview() {
+    val state = previewDetailsLoadedState().copy(
+        synopsis = "A lighthouse keeper's daughter maps the ash storms that " +
+            "buried the old capital, one surviving ledger at a time.",
+    )
+    PreviewScaffold {
+        DetailsHero(
+            title = state.title.orEmpty(),
+            poster = PosterMapper.map(
+                state.posterUrl,
+                state.title.orEmpty(),
+                PosterLoadStatus.NONE,
+            ),
+            status = state.status,
+            episodeTotal = state.apiTotal,
+            synopsis = state.synopsis,
+            collapsed = true,
+            showActions = true,
+            batchEnabled = state.episodes.isNotEmpty(),
+            firstEpisode = previewEpisode(1f),
+            onToggleBatch = {},
+            onStreamFirst = {},
         )
     }
 }

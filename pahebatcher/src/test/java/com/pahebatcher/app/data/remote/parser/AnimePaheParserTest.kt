@@ -2,6 +2,7 @@ package com.pahebatcher.app.data.remote.parser
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -244,6 +245,64 @@ class AnimePaheParserTest {
     }
 
     @Test
+    fun `extractSynopsis prefers the page's own synopsis section over the truncated meta hooks`() {
+        // Live shape captured on 2026-12-09 (animepahe.pw/anime/<uuid>, Naruto):
+        // meta and og both ship the SAME 60-char SEO hook while the rendered
+        // section carries the full multi-paragraph body. Reading only the meta
+        // chain is exactly what made the reported synopsis "incomplete".
+        val html = """
+            <html><head>
+            <meta name="description" content="Twelve years ago, a colossal demon fox terrorized the world.">
+            <meta property="og:description" content="Twelve years ago, a colossal demon fox terrorized the world.">
+            </head><body>
+            <div class="col-sm-8 anime-summary">
+            <div class="anime-synopsis">Twelve years ago, a colossal demon fox terrorized the world.
+            During the monster&#39;s attack, the Hokage&#8212;the village&#39;s leader&#8212;sacrifices himself.
+            <br><br>Now, after years of being shunned, Naruto pesters the village.</div>
+            </div>
+            </body></html>
+        """.trimIndent()
+
+        // Full body, entities decoded, tags stripped as spaces, whitespace
+        // collapsed — the 60-char hook is never what renders.
+        assertEquals(
+            "Twelve years ago, a colossal demon fox terrorized the world. " +
+                "During the monster's attack, the Hokage—the village's leader—" +
+                "sacrifices himself. " +
+                "Now, after years of being shunned, Naruto pesters the village.",
+            AnimePaheParser.extractSynopsis(html),
+        )
+    }
+
+    @Test
+    fun `extractSynopsis skips a blank synopsis section and falls through to meta`() {
+        val html = """
+            <html><body>
+            <div class="anime-synopsis">   </div>
+            <meta name="description" content="Meta wins when the section is empty.">
+            </body></html>
+        """.trimIndent()
+
+        assertEquals(
+            "Meta wins when the section is empty.",
+            AnimePaheParser.extractSynopsis(html),
+        )
+    }
+
+    @Test
+    fun `extractSynopsis matches the synopsis section across class and quote variants`() {
+        // Extra classes, single quotes, other attributes first — and a sibling
+        // `anime-summary` div must NOT be mistaken for the section itself.
+        val html = """
+            <div class="col-sm-8 anime-summary">
+            <div data-x='1' class='info anime-synopsis extra'>Body text lives here.</div>
+            </div>
+        """.trimIndent()
+
+        assertEquals("Body text lives here.", AnimePaheParser.extractSynopsis(html))
+    }
+
+    @Test
     fun `extractSynopsis decodes HTML entities and strips residual tags`() {
         val html = """
             <html><head>
@@ -362,6 +421,47 @@ class AnimePaheParserTest {
         val episodes = AnimePaheParser.parseEpisodePage(json, "host", "session")
         assertEquals(1, episodes.size)
         assertEquals(13.5f, episodes[0].number)
+    }
+
+    // A1 — the live release payload's `snapshot` frame (verified 2026-12-09:
+    // string URL on 8/8 real items, `https://i.animepahe.pw/…​.sm.webp`).
+
+    @Test
+    fun `parseEpisodePage captures the snapshot frame when the release ships one`() {
+        val json = """
+            {
+                "data": [
+                    {"episode": 1, "session": "s1", "title": "Ep 1", "fansub": "", "audio": "jpn",
+                     "snapshot": "https://i.animepahe.pw/uploads/snapshots/93a/abcdef.sm.webp"},
+                    {"episode": 2, "session": "s2", "title": "Ep 2", "fansub": "", "audio": "jpn"}
+                ]
+            }
+        """.trimIndent()
+
+        val episodes = AnimePaheParser.parseEpisodePage(json, "host", "session")
+        assertEquals(2, episodes.size)
+        assertEquals(
+            "https://i.animepahe.pw/uploads/snapshots/93a/abcdef.sm.webp",
+            episodes[0].snapshot,
+        )
+        assertNull("an item without the key yields the fallback slot", episodes[1].snapshot)
+    }
+
+    @Test
+    fun `parseEpisodePage reads blank or null snapshot as null`() {
+        val json = """
+            {
+                "data": [
+                    {"episode": 1, "session": "s1", "title": "A", "fansub": "", "audio": "jpn", "snapshot": ""},
+                    {"episode": 2, "session": "s2", "title": "B", "fansub": "", "audio": "jpn", "snapshot": null},
+                    {"episode": 3, "session": "s3", "title": "C", "fansub": "", "audio": "jpn", "snapshot": 42}
+                ]
+            }
+        """.trimIndent()
+
+        val episodes = AnimePaheParser.parseEpisodePage(json, "host", "session")
+        assertEquals(3, episodes.size)
+        episodes.forEach { assertNull(it.snapshot) }
     }
 
     // ========== extractTitle tests ==========

@@ -61,6 +61,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -756,5 +758,29 @@ internal fun TelemetrySmall(
         color = color,
         style = MaterialTheme.telemetry.small,
         maxLines = maxLines,
+    )
+}
+
+/**
+ * H3 — the same telemetry line with a per-segment colour: the reference
+ * renders the SCORE alone in `text-info` (`#4DE4E8` = the `tertiary` token)
+ * while the rest of the line stays secondary. It is still ONE text node, so
+ * the pinned single-node telemetry contract and every existing text assertion
+ * keep holding.
+ */
+@Composable
+internal fun TelemetrySmall(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.outline,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.telemetry.small,
+        color = color,
+        modifier = modifier,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
     )
 }

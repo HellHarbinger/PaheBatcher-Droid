@@ -115,7 +115,6 @@ class PosterArtworkLiveRenderTest {
                         onSelectEpisode = {},
                         onRetryResolution = {},
                         onDownload = {},
-                        onToggleSynopsis = {},
                     )
                 }
             }
@@ -137,7 +136,6 @@ class PosterArtworkLiveRenderTest {
                         onSelectEpisode = {},
                         onRetryResolution = {},
                         onDownload = {},
-                        onToggleSynopsis = {},
                     )
                 }
             }

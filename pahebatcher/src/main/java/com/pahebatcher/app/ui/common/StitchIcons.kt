@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
  * |------------------|-------------|
  * | `download`       | [Download]  |
  * | `bookmark`       | [Bookmark]  |
+ * | `bookmarks`      | [Bookmarks] |
  * | `folder_managed` | [Folder]    |
  * | `remove` (−)     | [Minus]     |
  * | `pause`          | [Pause]     |
@@ -70,6 +71,45 @@ internal object StitchIcons {
                 lineTo(19f, 21f)
                 lineTo(19f, 5f)
                 arcTo(2f, 2f, 0f, false, true, 17f, 3f)
+                close()
+            }
+        }
+    }
+
+    /**
+     * mockup `bookmarks` — the stacked bookmark pair the reference top bar
+     * uses as its watchlist action (`home_search_results/code.html:375`).
+     * Canonical Material `bookmarks` 24dp geometry, authored locally as two
+     * opaque sub-paths (the front bookmark over the back one) so no icon
+     * dependency is added (AGENTS §9/§32).
+     */
+    val Bookmarks: ImageVector by lazy {
+        vector("Bookmarks") {
+            // Back bookmark:
+            // M19 18l2 1V3c0-1.1-.9-2-2-2H8.99C7.89 1 7 1.9 7 3h10c1.1 0 2 .9 2 2v13z
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 18f)
+                lineTo(21f, 19f)
+                verticalLineTo(3f)
+                curveTo(21f, 1.9f, 20.1f, 1f, 19f, 1f)
+                horizontalLineTo(8.99f)
+                curveTo(7.89f, 1f, 7f, 1.9f, 7f, 3f)
+                horizontalLineTo(17f)
+                curveTo(18.1f, 3f, 19f, 3.9f, 19f, 5f)
+                verticalLineTo(18f)
+                close()
+            }
+            // Front bookmark:
+            // M15 5H5c-1.1 0-2 .9-2 2v16l7-3 7 3V7c0-1.1-.9-2-2-2z
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(15f, 5f)
+                horizontalLineTo(5f)
+                curveTo(3.9f, 5f, 3f, 5.9f, 3f, 7f)
+                verticalLineTo(23f)
+                lineTo(10f, 20f)
+                lineTo(17f, 23f)
+                verticalLineTo(7f)
+                curveTo(17f, 5.9f, 16.1f, 5f, 15f, 5f)
                 close()
             }
         }

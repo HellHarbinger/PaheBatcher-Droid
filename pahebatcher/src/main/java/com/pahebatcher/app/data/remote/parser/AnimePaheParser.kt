@@ -60,6 +60,17 @@ object AnimePaheParser {
         "<script[^>]*type\\s*=\\s*[\"']application/ld\\+json[\"'][^>]*>(.*?)</script>",
         Pattern.CASE_INSENSITIVE or Pattern.DOTALL,
     )
+    // C1 — the anime page's OWN synopsis section. Measured live (2026-12-09,
+    // Naruto through the session WebView): `<meta name="description">` and
+    // `og:description` both ship the SAME 60-char SEO hook, JSON-LD carries no
+    // description at all, while `<div class="anime-synopsis">` holds the full
+    // multi-paragraph body — so this carrier has to be tried FIRST or the
+    // complete synopsis is silently dropped (DECISIONS 183).
+    private val ANIME_SYNOPSIS_PATTERN = Pattern.compile(
+        "<div\\b[^>]*class\\s*=\\s*[\"'][^\"']*\\banime-synopsis\\b[^\"']*[\"'][^>]*>" +
+            "(.*?)</div>",
+        Pattern.CASE_INSENSITIVE or Pattern.DOTALL,
+    )
     private val NUMERIC_ENTITY_PATTERN = Pattern.compile("&#(x?[0-9a-fA-F]+);")
     private val NAMED_ENTITIES = mapOf(
         "&amp;" to "&",
@@ -197,6 +208,14 @@ object AnimePaheParser {
                 }
                 val fansub = (item["fansub"]?.jsonPrimitive?.contentOrNull ?: "").trim()
                 val displayTitle = if (title == "?") "" else title
+                // A1 — the live `snapshot` frame (verified: string URL on the
+                // image host, or absent). Non-string/blank values read as null
+                // so the row renders its numbered fallback, never a broken URL.
+                val snapshot = (item["snapshot"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.contentOrNull
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
 
                 episodes.add(
                     EpisodeInfo(
@@ -205,6 +224,7 @@ object AnimePaheParser {
                         title = displayTitle,
                         fansub = fansub,
                         audio = audio,
+                        snapshot = snapshot,
                         playUrl = "https://$host/play/$session/$epSession"
                     )
                 )
@@ -279,6 +299,10 @@ object AnimePaheParser {
      */
     fun extractSynopsis(html: String): String? {
         val carriers = sequence {
+            // The page's own synopsis section FIRST: it is the only carrier
+            // that ships the complete text (meta/og are single-sentence SEO
+            // hooks — live measurement in DECISIONS 183).
+            pageSynopsisSection(html)?.let { yield(it) }
             metaContent(html, "name", "description")?.let { yield(it) }
             metaContent(html, "property", "og:description")?.let { yield(it) }
             jsonLdDescription(html)?.let { yield(it) }
@@ -288,6 +312,17 @@ object AnimePaheParser {
         return carriers
             .mapNotNull { raw -> cleanSynopsis(raw).takeIf { it.isNotBlank() } }
             .firstOrNull()
+    }
+
+    /**
+     * Inner HTML of `<div class="anime-synopsis">…</div>` — the synopsis the
+     * anime page actually renders. Tag stripping, entity decoding and
+     * whitespace collapsing are [cleanSynopsis]'s job; a blank section simply
+     * yields a blank carrier so the chain falls through to meta/og/JSON-LD.
+     */
+    private fun pageSynopsisSection(html: String): String? {
+        val matcher = ANIME_SYNOPSIS_PATTERN.matcher(html)
+        return if (matcher.find()) matcher.group(1) else null
     }
 
     /** The `content` of the FIRST `<meta>` whose [attributeName] equals [attributeValue]. */

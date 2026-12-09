@@ -271,6 +271,73 @@ class ScanCacheRepositoryTest {
         assertTrue("no synopsis key for a synopsis-less anime", !payload.contains("synopsis"))
     }
 
+    // A1 — the release `snapshot` frame rides the EXISTING episode payload.
+
+    @Test
+    fun `episode snapshot round-trips through the payload`() = runBlocking {
+        val anime = AnimeInfo(
+            session = "session1",
+            title = "Test Anime",
+            host = "animepahe.com",
+            episodes = listOf(
+                EpisodeInfo(
+                    1f, "ep1", "Ep 1", "Sub", "jpn", "url1",
+                    snapshot = "https://i.animepahe.pw/uploads/snapshots/93a/abc.sm.webp",
+                ),
+                EpisodeInfo(2f, "ep2", "Ep 2", "Sub", "jpn", "url2"),
+            ),
+        )
+
+        repository.saveScanCache(anime, cacheTtlMinutes = 60)
+        val read = repository.getCachedScan("session1", cacheTtlMinutes = 60)
+
+        assertEquals(
+            "https://i.animepahe.pw/uploads/snapshots/93a/abc.sm.webp",
+            read?.episodes?.get(0)?.snapshot,
+        )
+        assertNull(
+            "an episode without artwork round-trips as null (numbered fallback)",
+            read?.episodes?.get(1)?.snapshot,
+        )
+    }
+
+    @Test
+    fun `a legacy payload without a snapshot key reads back as null`() = runBlocking {
+        // Exactly what a row written BEFORE the artwork milestone contains.
+        val entity = ScanCacheEntity(
+            session = "legacy-snap",
+            title = "Legacy Anime",
+            host = "animepahe.com",
+            totalEpisodes = 1,
+            episodesJson = """
+                {"episodes": [{"number":1.0,"session":"ep1","title":"Ep 1","fansub":"Sub","audio":"jpn","play_url":"u"}]}
+            """.trimIndent(),
+            cachedAt = System.currentTimeMillis(),
+            cacheTtlMinutes = 60,
+        )
+        scanCacheDao.upsert(entity)
+
+        val read = repository.getCachedScan("legacy-snap", cacheTtlMinutes = 60)
+
+        assertNotNull("the legacy row itself still loads", read)
+        assertNull("legacy snapshot", read?.episodes?.get(0)?.snapshot)
+    }
+
+    @Test
+    fun `absent snapshot is simply not written to the payload`() = runBlocking {
+        val anime = AnimeInfo(
+            session = "session1",
+            title = "Bare Anime",
+            host = "animepahe.com",
+            episodes = listOf(EpisodeInfo(1f, "ep1", "Ep 1", "Sub", "jpn", "url1")),
+        )
+
+        repository.saveScanCache(anime, cacheTtlMinutes = 60)
+        val payload = scanCacheDao.getBySession("session1")?.episodesJson ?: ""
+
+        assertTrue("no snapshot key for an artwork-less episode", !payload.contains("snapshot"))
+    }
+
     @Test
     fun `an unrecognized persisted status name degrades to no status`() = runBlocking {
         // A payload written by a FUTURE build (or hand-edited) with a status

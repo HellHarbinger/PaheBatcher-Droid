@@ -353,6 +353,23 @@ numbers: `PARITY.md` / `ROADMAP.md`.
 | R-8 | Player overlay | stream `resolution` + `audio` | D/E | `1080p · JPN` in top overlay; needs `PlayerUiState` projection only | No API change; narrow state addition |
 | R-9 | Details rows | `snapshot` thumbnail | C | richer rows; same image-loader decision as R-1 | Dependency decision (R-1) |
 
+**Implementation status — R-9 implemented and verified (2026-12-09,
+`feature/anime-metadata-artwork`).** The release JSON's `snapshot` field
+(measured live: `https://i.animepahe.pw/uploads/snapshots/…`, `200
+image/webp`, decoded 600×338) now renders as the Details row's 64×40dp
+`object-cover` thumbnail through the same session-WebView image path R-1
+established (DECISIONS 180). Rows whose release ships no frame keep the
+numbered tile at identical geometry (stable row height, never a fabricated
+URL); the value rides the existing `scan_cache.episodesJson` payload as a 7th
+key (missing/blank/JsonNull → null, no Room schema change); the row slot
+gates on a plain http(s) URL while host policy stays at the fetcher factory;
+no repeated requests (Coil memory/disk cache + the existing single-flight
+retriever). Verified: parser + cache unit tests, `EpisodeSnapshotRenderTest`
+6/6 on device, live evidence 8/8 release items + 1/1 movie item shipping
+snapshots, and pixel-measured artwork in device screenshot
+`04_episode_rows_artwork.png`. The §5 "image loading (R-1, R-9)" blocker is
+resolved for both rows.
+
 ### P3 — optional / cosmetic
 
 `edition` label (E), multi-part `episode2` range (E), `data-av1` codec badge

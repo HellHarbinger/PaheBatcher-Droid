@@ -18,12 +18,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.pahebatcher.app.data.local.entity.WatchlistEntity
 import com.pahebatcher.app.domain.model.AnimeStatus
+import com.pahebatcher.app.domain.model.EpisodeInfo
 import com.pahebatcher.app.support.awaitConditionQuietly
 import com.pahebatcher.app.ui.details.AnimeDetailsScreen
 import com.pahebatcher.app.ui.details.AnimeDetailsUiState
@@ -195,11 +197,11 @@ class MetadataEvidenceRenderTest {
     }
 
     // -----------------------------------------------------------------------
-    // Evidence set 3 — synopsis collapsed / expanded (R-3)
+    // Evidence set 3 — synopsis in the hero + scroll-driven collapse (R-3)
     // -----------------------------------------------------------------------
 
     @Test
-    fun r3SynopsisCollapsed() {
+    fun r3SynopsisInHero() {
         detailsState = AnimeDetailsUiState(
             session = "sess-evidence-1",
             loading = false,
@@ -207,7 +209,6 @@ class MetadataEvidenceRenderTest {
             apiTotal = 12,
             status = AnimeStatus.FINISHED_AIRING,
             synopsis = longSynopsis,
-            synopsisExpanded = false,
         )
         composeRule.setContent {
             PaheBatcherTheme {
@@ -222,14 +223,16 @@ class MetadataEvidenceRenderTest {
             }
         }
 
-        composeRule.onNodeWithTag("synopsis_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("synopsis_body").assertIsDisplayed()
+        // Expanded hero: the full synopsis renders BESIDE the poster and the
+        // old toggle section does not exist.
+        composeRule.onNodeWithTag("hero_synopsis").assertExists()
+        composeRule.onNodeWithTag("synopsis_toggle").assertDoesNotExist()
 
-        capture("r3_synopsis_collapsed")
+        capture("r3_synopsis_hero")
     }
 
     @Test
-    fun r3SynopsisExpanded() {
+    fun r3HeroCollapsesOnScroll() {
         detailsState = AnimeDetailsUiState(
             session = "sess-evidence-1",
             loading = false,
@@ -237,7 +240,10 @@ class MetadataEvidenceRenderTest {
             apiTotal = 12,
             status = AnimeStatus.FINISHED_AIRING,
             synopsis = longSynopsis,
-            synopsisExpanded = true,
+            // Enough real rows for the list to scroll past the 24dp
+            // collapse threshold (spec §7 line 173).
+            episodes = evidenceEpisodes(30),
+            selectedAudio = "jpn",
         )
         composeRule.setContent {
             PaheBatcherTheme {
@@ -252,10 +258,29 @@ class MetadataEvidenceRenderTest {
             }
         }
 
-        composeRule.onNodeWithTag("synopsis_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("synopsis_body").assertIsDisplayed()
+        val poster = composeRule.onNodeWithContentDescription("Ashen Horizon poster")
+        val expandedWidthDp = with(composeRule.density) {
+            poster.fetchSemanticsNode().boundsInRoot.width.toDp().value
+        }
+        composeRule.onNodeWithTag("hero_synopsis").assertExists()
 
-        capture("r3_synopsis_expanded")
+        // Scroll the episode list well past 24dp → the hero collapses.
+        composeRule.onNodeWithTag("anime_details_episodes").performScrollToIndex(5)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("hero_synopsis").assertDoesNotExist()
+        val collapsedWidthDp = with(composeRule.density) {
+            poster.fetchSemanticsNode().boundsInRoot.width.toDp().value
+        }
+        assertTrue(
+            "the poster must shrink 112dp → 48dp on collapse " +
+                "(expanded=${expandedWidthDp}dp collapsed=${collapsedWidthDp}dp)",
+            collapsedWidthDp < expandedWidthDp - 40f,
+        )
+        // The main title and the actions stay reachable while collapsed.
+        composeRule.onNodeWithText("Ashen Horizon").assertIsDisplayed()
+
+        capture("r3_hero_collapsed")
     }
 
     // -----------------------------------------------------------------------
@@ -321,7 +346,6 @@ class MetadataEvidenceRenderTest {
             posterUrl = "http://127.0.0.1:1/poster.jpg",
             status = AnimeStatus.FINISHED_AIRING,
             synopsis = longSynopsis,
-            synopsisExpanded = false,
         )
         composeRule.setContent {
             val density = LocalDensity.current
@@ -345,7 +369,9 @@ class MetadataEvidenceRenderTest {
         composeRule
             .onNodeWithText("· 12 episodes · Finished Airing")
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("synopsis_toggle").assertIsDisplayed()
+        // The hero synopsis is present at 2× (content-driven: it may extend
+        // below the fold, so presence — not visibility — is the contract).
+        composeRule.onNodeWithTag("hero_synopsis").assertExists()
 
         capture("fontscale2_details_metadata")
     }
@@ -359,6 +385,20 @@ class MetadataEvidenceRenderTest {
         "A lighthouse keeper's daughter maps the ash storms that buried the " +
             "old capital, one surviving ledger at a time, while the last " +
             "cartographers argue over who inherits the sky. ".repeat(4)
+
+    /** Enough REAL rows for the episode list to scroll past the 24dp threshold. */
+    private fun evidenceEpisodes(count: Int): List<EpisodeInfo> =
+        (1..count).map { number ->
+            EpisodeInfo(
+                number = number.toFloat(),
+                session = "sess-$number",
+                title = "Episode $number",
+                fansub = "evidence",
+                audio = EpisodeInfo.AUDIO_JAPANESE,
+                playUrl = "https://animepahe.local/play/anim/$number",
+                snapshot = null,
+            )
+        }
 
     private fun evidenceEntry(
         session: String,

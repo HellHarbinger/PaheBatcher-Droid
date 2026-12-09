@@ -1,5 +1,6 @@
 package com.pahebatcher.app.ui.common
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -7,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -14,6 +16,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -61,6 +64,12 @@ internal fun PosterImage(
     Box(
         modifier = modifier
             .size(width = width, height = height)
+            // H9 — the reference borders EVERY poster slot with the 1dp
+            // `divider` hairline and clips it `rounded-xs`
+            // (`home_search_results/code.html:409`, details `:387`,
+            // watchlist `:420`): the clip also keeps a loaded bitmap's
+            // corners round instead of square.
+            .clip(StitchShape.xs)
             // The §21.1 contract: one node, `"<title> poster"`, for every state.
             .clearAndSetSemantics { contentDescription = "$title poster" },
     ) {
@@ -102,6 +111,14 @@ internal fun PosterImage(
                 contentScale = ContentScale.Crop,
             )
         }
+        // Drawn LAST so the hairline survives a loaded bitmap (the monogram's
+        // own stroke sits underneath the image). Same colour, width and shape
+        // as [PosterThumb]'s, so the fallback state is pixel-unchanged.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, StitchShape.xs),
+        )
     }
 }
 

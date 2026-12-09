@@ -1285,7 +1285,6 @@ class AnimeDetailsViewModelTest {
             state.status,
         )
         assertEquals("A boy trains to become the strongest ninja.", state.synopsis)
-        assertFalse("collapsed by default", state.synopsisExpanded)
         assertTrue("episodes still load alongside the metadata", state.episodes.isNotEmpty())
     }
 
@@ -1306,8 +1305,7 @@ class AnimeDetailsViewModelTest {
         assertTrue(state.episodes.isNotEmpty())
         assertNull("no URL → monogram, never a constructed URL", state.posterUrl)
         assertNull("no source status → no status", state.status)
-        assertNull("no synopsis → NO section", state.synopsis)
-        assertFalse(state.synopsisExpanded)
+        assertNull("no synopsis → NO hero synopsis", state.synopsis)
     }
 
     @Test
@@ -1355,7 +1353,7 @@ class AnimeDetailsViewModelTest {
     }
 
     @Test
-    fun `synopsis expansion toggles and survives a repeat load of the same session`() = runTest {
+    fun `synopsis survives a repeat load of the same session with ZERO extra requests`() = runTest {
         givenVirtualMain()
         val client = FakeHttpClient().apply {
             stubJson("m=release", episodesPage())
@@ -1366,56 +1364,32 @@ class AnimeDetailsViewModelTest {
 
         vm.load("sess-1")
         testScheduler.advanceUntilIdle()
-        assertFalse("collapsed on first render", vm.uiState.value.synopsisExpanded)
-
-        vm.toggleSynopsis()
-        assertTrue(vm.uiState.value.synopsisExpanded)
+        assertEquals(
+            "the first load extracts the synopsis",
+            "Persisted synopsis text.",
+            vm.uiState.value.synopsis,
+        )
 
         // Navigation back / rotation re-seeds the SAME session: the completed
-        // load is kept (existing guard), so the expansion must survive it and
-        // no request may be repeated.
+        // load is kept (existing guard), so the synopsis must survive it and
+        // no request may be repeated. The hero's expanded/collapsed PRESENTATION
+        // is scroll-driven screen state now (spec §7 line 173) — the ViewModel
+        // carries the text only.
         val requestsBefore = client.requestedUrls.size
         vm.load("sess-1")
         testScheduler.advanceUntilIdle()
 
-        assertTrue(
-            "expansion survives the same-session load guard",
-            vm.uiState.value.synopsisExpanded,
+        assertEquals(
+            "the synopsis survives the same-session load guard",
+            "Persisted synopsis text.",
+            vm.uiState.value.synopsis,
         )
         assertEquals(
             "the completed scan is kept, not re-run",
             requestsBefore,
             client.requestedUrls.size,
         )
-
-        vm.toggleSynopsis()
-        assertFalse(vm.uiState.value.synopsisExpanded)
-        assertEquals("episodes untouched by toggling", 2, vm.uiState.value.episodes.size)
-    }
-
-    @Test
-    fun `toggling expansion never alters poster status or synopsis text`() = runTest {
-        givenVirtualMain()
-        val client = FakeHttpClient().apply {
-            stubJson("m=release", episodesPage())
-            stubJson("m=search", metadataSearch("sess-1"))
-            stubHtml("/anime/", animePageHtml("Fixed synopsis."))
-        }
-        val vm = newViewModel(client)
-
-        vm.load("sess-1")
-        testScheduler.advanceUntilIdle()
-        val before = vm.uiState.value
-
-        vm.toggleSynopsis()
-        val after = vm.uiState.value
-
-        assertEquals(before.posterUrl, after.posterUrl)
-        assertEquals(before.status, after.status)
-        assertEquals(before.synopsis, after.synopsis)
-        assertEquals(before.title, after.title)
-        assertEquals(before.episodes, after.episodes)
-        assertEquals(before.error, after.error)
+        assertEquals("episodes untouched by a repeat load", 2, vm.uiState.value.episodes.size)
     }
 
     /** Per-URL scripted client (same seam as HomeViewModelTest's). */

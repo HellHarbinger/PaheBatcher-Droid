@@ -421,9 +421,6 @@ fun AppNavHost(
                     // LaunchedEffect, so navigation/recomposition can never fire
                     // a probe on their own.
                     onRetryProbe = viewModel::retryAudioProbe,
-                    // R-3: the SYNOPSIS expand/collapse — a pure UiState flip
-                    // in the ViewModel, no request and no scan interaction.
-                    onToggleSynopsis = viewModel::toggleSynopsis,
                     // Stitch overview bar: the bookmark affordance pushes the
                     // watchlist surface (navigation only — §10.2's entry lives
                     // on Home; this is the same destination, singleTop).

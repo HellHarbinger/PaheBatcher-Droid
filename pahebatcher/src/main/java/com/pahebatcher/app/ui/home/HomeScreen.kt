@@ -55,6 +55,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -164,7 +166,7 @@ fun HomeScreen(
                         .testTag("home_watchlist"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.List,
+                        imageVector = StitchIcons.Bookmarks,
                         contentDescription = "Watchlist",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -694,13 +696,17 @@ private fun SearchResultCard(result: SearchResultUi, onClick: () -> Unit) {
             // R-2: the source's own status leads the telemetry so "is it
             // done?" is answerable at a glance; `null` (absent/unrecognized)
             // simply renders nothing — never "Unknown" (AGENTS §5).
-            val rest = listOfNotNull(
+            val leading = listOfNotNull(
                 result.status?.displayLabel(compact = true),
                 result.year?.toString(),
                 result.episodes?.let { "$it eps" },
-                result.score,
             )
-            if (result.type != null || rest.isNotEmpty()) {
+            // H3: the reference splits the line by token colour — everything
+            // but the SCORE stays secondary, and `· 8.9` alone carries
+            // `text-info` (#4DE4E8 = tertiary). Still ONE node, so the pinned
+            // telemetry text contract is unchanged.
+            val score = result.score
+            if (result.type != null || leading.isNotEmpty() || score != null) {
                 Spacer(Modifier.height(StitchSpacing.xs))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(StitchSpacing.xs),
@@ -718,9 +724,24 @@ private fun SearchResultCard(result: SearchResultUi, onClick: () -> Unit) {
                                 .padding(horizontal = StitchSpacing.xs, vertical = 1.dp),
                         )
                     }
-                    if (rest.isNotEmpty()) {
+                    if (leading.isNotEmpty() || score != null) {
+                        val line = (leading + listOfNotNull(score))
+                            .joinToString(" · ", prefix = "· ")
+                        val telemetry = if (score == null) {
+                            AnnotatedString(line)
+                        } else {
+                            // The score is the LAST segment, separator included
+                            // — exactly the reference's `· 8.9` span.
+                            AnnotatedString.Builder(line).apply {
+                                addStyle(
+                                    SpanStyle(color = MaterialTheme.colorScheme.tertiary),
+                                    start = line.lastIndexOf(" · ") + 1,
+                                    end = line.length,
+                                )
+                            }.toAnnotatedString()
+                        }
                         TelemetrySmall(
-                            text = "· " + rest.joinToString(" · "),
+                            text = telemetry,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )

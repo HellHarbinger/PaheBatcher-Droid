@@ -191,19 +191,12 @@ data class AnimeDetailsUiState(
     val status: AnimeStatus? = null,
     /**
      * R-3 — the anime page's description, read from HTML the scan already
-     * fetches (zero extra requests). `null` means NO synopsis section is
-     * rendered — there is no placeholder text and no error line for it
+     * fetches (zero extra requests). `null` means NO synopsis renders in the
+     * hero — there is no placeholder text and no error line for it
      * (AGENTS §5); loading/error of this field is independent of the episode
-     * scan because the section simply does not exist until real text exists.
+     * scan because the hero simply shows nothing until real text exists.
      */
     val synopsis: String? = null,
-    /**
-     * R-3 — whether [synopsis] is expanded. Held in this ViewModel's UiState,
-     * so it survives recomposition and navigation away/back to the same entry
-     * (the `load()` guard keeps a completed session's state); it is never
-     * touched by episode paging, resolution or batch flows.
-     */
-    val synopsisExpanded: Boolean = false,
 
     /** Real, deduplicated episodes (number, audio) in repository order. */
     val episodes: List<EpisodeInfo> = emptyList(),
@@ -951,20 +944,6 @@ class AnimeDetailsViewModel(
     /** Persisted `resolve_ahead` — how far resolution may run ahead. */
     private suspend fun configuredResolveAhead(): Int =
         configuredOrDefault("resolve_ahead", DEFAULT_RESOLVE_AHEAD) { it.resolveAhead }
-
-    /**
-     * R-3 — expand/collapse the `SYNOPSIS` section.
-     *
-     * The ONLY writer of [AnimeDetailsUiState.synopsisExpanded]: it flips that
-     * flag and nothing else, so expanding can never touch the episode list,
-     * selection, resolution or scan state (the section's loading/error is
-     * independent of the episode scan by construction — no synopsis text, no
-     * section). The flag lives in this ViewModel's UiState, so it survives
-     * recomposition and navigating away/back to the same entry.
-     */
-    fun toggleSynopsis() {
-        _uiState.update { it.copy(synopsisExpanded = !it.synopsisExpanded) }
-    }
 
     /**
      * Scan [session]. Seeds the loading state BEFORE the repository call so the

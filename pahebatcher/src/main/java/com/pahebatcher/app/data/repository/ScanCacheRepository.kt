@@ -478,23 +478,31 @@ class ScanCacheRepository(
                 title = obj["title"]?.jsonPrimitive?.contentOrNull ?: "",
                 fansub = obj["fansub"]?.jsonPrimitive?.contentOrNull ?: "",
                 audio = obj["audio"]?.jsonPrimitive?.contentOrNull ?: "jpn",
-                playUrl = obj["play_url"]?.jsonPrimitive?.contentOrNull ?: ""
+                playUrl = obj["play_url"]?.jsonPrimitive?.contentOrNull ?: "",
+                // A1 — rows written before the artwork milestone carry no key
+                // and read back as null (numbered fallback), never as "".
+                snapshot = (obj["snapshot"] as? JsonPrimitive)?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotBlank() }
             )
         }
 
     /** Serialize episodes list to JSON using kotlinx.serialization. */
     private fun episodesToJson(episodes: List<EpisodeInfo>): JsonArray = JsonArray(
         episodes.map { ep ->
-            JsonObject(
-                mapOf(
-                    "number" to JsonPrimitive(ep.number.toDouble()),
-                    "session" to JsonPrimitive(ep.session),
-                    "title" to JsonPrimitive(ep.title),
-                    "fansub" to JsonPrimitive(ep.fansub),
-                    "audio" to JsonPrimitive(ep.audio),
-                    "play_url" to JsonPrimitive(ep.playUrl)
-                )
-            )
+            // A1 — additive `snapshot` key, omitted entirely when the source
+            // shipped none (same "absent fields are not written" rule as the
+            // anime-level metadata); older readers ignore the key.
+            buildMap {
+                put("number", JsonPrimitive(ep.number.toDouble()))
+                put("session", JsonPrimitive(ep.session))
+                put("title", JsonPrimitive(ep.title))
+                put("fansub", JsonPrimitive(ep.fansub))
+                put("audio", JsonPrimitive(ep.audio))
+                put("play_url", JsonPrimitive(ep.playUrl))
+                ep.snapshot?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    put("snapshot", JsonPrimitive(it))
+                }
+            }.let { JsonObject(it) }
         }
     )
 
