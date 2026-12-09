@@ -580,6 +580,16 @@ The Phase 11 architecture (PHASE11_ARCHITECTURE_V2.md §15, Decision 44) defines
 ### Risk Level
 **LOW (external)** — purely cosmetic; no engine/network impact. Resolution requires reaching the live API once to confirm payload fields.
 
+### Update (2026-12-08 — R-1 implemented, DECISIONS 174-177)
+The `poster` field is now whitelisted at the parser, projected through the
+mappers, persisted in the scan-cache payload and rendered by the single
+`PosterImage` component on Home rows, the Details hero, Watchlist rows and
+relink candidates. Field existence rests on the audit's four cited public
+sources (docs/UI_DATA_UTILIZATION_AUDIT.md §0.2); delivery from the live
+image host **from this environment** is still Cloudflare-blocked — see
+55.1. The four-state contract and the "never invent a URL" rule are
+unchanged.
+
 ---
 
 ## 18. No Cross-Store Atomicity Between MediaStore and Room (Phase 11 Architecture)
@@ -3889,9 +3899,10 @@ playback mode.**
 
 ### 54.13 Home renders the "No downloads yet" guidance even when downloads exist (2026-11-29, DECISIONS 171)
 
-- **Limitation:** `HomeScreen.kt:192-207` shows the
-  `empty_downloads_guidance` TextButton unconditionally - observed live with 7
-  completed downloads present. Its code comment cites a SPEC "12.4" section,
+- **Limitation:** `HomeScreen.kt:406-434` shows the
+  `empty_downloads_guidance` row unconditionally - observed live with 7
+  completed downloads present (the composable receives only an `onClick` and
+  never inspects download state). Its code comment cites a SPEC "12.4" section,
   but SPEC.md contains no such text (searched: "No downloads yet", "downloads
   you start", "12.4", "guidance"), so the reference is stale.
 - **Why not fixed this round:** three instrumentation tests assert the exact
@@ -3917,5 +3928,173 @@ playback mode.**
 - **Why documented:** so a future audit does not re-flag the raw pixel
   readings as regressions.
 - **Risk Level:** Low (framework rounding; enforced minimums pass).
+
+---
+
+## 55. Anime metadata & artwork (R-1..R-4, DECISIONS 174-177) - verification-environment residuals (2026-12-08)
+
+### 55.1 Native HTTP to the poster host is Cloudflare-blocked; live delivery now runs through the session-WebView bridge (RESOLVED 2026-12-08, Phases A/B)
+
+- **What remains true:** `i.animepahe.pw` answers Cloudflare **HTTP 403** to
+  every cookieless image request from this environment's IP when using NATIVE
+  HTTP. Measured ON DEVICE against the real search rows' poster URLs
+  (2026-12-08): bare OkHttp — the exact stack Coil uses — `403` for all 5
+  sampled rows; the same URLs with full browser headers (Chrome UA,
+  `Referer: https://animepahe.com/`, image `Accept-Language`) also `403`;
+  device `curl` with and without UA also `403`. The challenge is not
+  header-solvable from OkHttp — it needs the WebView TLS fingerprint.
+- **Phase A — feasibility (PASS; disposable probes, deleted after use).**
+  The app's ONE existing session WebView CAN retrieve real poster bytes:
+  3/3 real poster URLs returned `200 image/webp` (555,410 / 230,288 /
+  533,954 bytes), all `RIFF/WEBP` 2000x3000 and all decoded; repeatable in
+  the same and in a fresh WebView; default WebView settings (no TLS
+  interference, no `addJavascriptInterface`, no custom UA, no cookie
+  export, no permanent second WebView). Measured facts: a `fetch` from the
+  main-site document fails CORS (`TypeError: Failed to fetch`), so the
+  fetch must run from an `i.animepahe.pw` document; cookies are NOT
+  required (`credentials: 'omit'` still succeeded); the image host root is
+  a plain `401` empty document that serves as a zero-byte warm-up JS
+  context; `onPageFinished` alone is never proof of success.
+- **Phase B — implementation (live, verified).** The narrow bridge
+  (`PosterHostUrls` gate → `PosterImageFetcher` → `PosterImageRetrieverImpl`
+  → `AndroidCloudflareSession.fetchPosterBytes`, DECISIONS 179) fetches
+  through the SAME session WebView under the shared page lock — no second
+  WebView, no second Cloudflare mechanism, no polling, no cookie/token
+  logging, 4 MB cap, single-flight coalescing, bounded retry (2 attempts /
+  15s), signature+size+decode validation, only validated bytes into Coil's
+  disk cache. On device: `PosterHostGatewayDeviceTest` 2/2 (two real
+  posters → 200 image/webp → 2000x3000 header-only decode + in-session
+  repeat, 6 non-poster URLs rejected), `PosterImageFetcherInstrumentedTest`
+  7/7, `PosterArtworkLiveRenderTest` 5/5 with saved screenshots showing
+  real artwork in Home rows (incl. below-fold) and the Details hero (incl.
+  fontScale 2), and a missing poster URL degrading to the framed monogram
+  with the row still clickable.
+- **Residual limitation:** native OkHttp to the image host remains 403 —
+  the session WebView is the ONLY delivery path. If the session WebView is
+  unavailable (destroyed / not yet established), posters degrade to the
+  monogram by contract — never a broken image, never a crash, never a
+  direct Cloudflare-blocked request. Poster bytes transit the WebView JS
+  bridge in chunks; unusually slow challenge clearance can exhaust the 15s
+  per-attempt timeout (2 attempts) — the visible result is the monogram
+  and a fresh attempt on the next load.
+- **Risk Level:** Low (cosmetic-only feature; every failure mode degrades
+  to the monogram; no request bypasses the session abstraction).
+
+### 55.2 No real anime-page HTML fixture for the synopsis parser
+
+- **Limitation:** `extractSynopsis` is tested against synthetic fixtures that
+  mirror the cited schema (meta description, og:description, JSON-LD
+  top-level and `@graph`, entity decoding, absent-field). The Internet
+  Archive was offline and the live host 403s from this environment, so no
+  captured real anime-page HTML exists in the repository. A live page with
+  unexpected structure could differ in ways the fixtures do not model.
+- **Verification instead performed:** parser unit fixtures for every branch
+  and fallback order; the parser is total (malformed/absent input ->
+  `null`, which renders no section - never placeholder text).
+- **Risk Level:** Low (worst case: no synopsis section renders, or a common
+  meta/OG description renders - both honest outcomes; no request is ever
+  added).
+
+### 55.3 Search-response schema (poster/status) — now LIVE-VERIFIED (2026-12-08)
+
+- **Status:** RESOLVED for the schema, superseding the original concern. A
+  live search executed through the app's own session on device returned 8
+  real rows carrying `status` (`"Finished Airing"` observed) and `poster`
+  (`https://i.animepahe.pw/uploads/posters/<h3>/<sha>.webp` observed) — the
+  field shapes this milestone parses are confirmed against the real API, not
+  only the four cited public sources (docs/UI_DATA_UTILIZATION_AUDIT.md §0.2).
+  Image delivery is no longer external either: live artwork now renders through the session-WebView bridge (55.1 corrected, DECISIONS 179).
+- **Residual risk:** if the source changes these fields tomorrow, the
+  degradation is designed in: `AnimeStatus.fromRaw` is total (unknown ->
+  no status shown) and a missing/blank poster renders the monogram.
+- **Risk Level:** Low (both consumers degrade to "show less", never to a
+  fabricated value - DECISIONS 176).
+
+[Back to Index](README.md)
+
+---
+
+## 56. Stitch parity residuals - data gaps and scope-guard deviations (2026-12-09)
+
+Rows H1/H2/H8/D5/D6/D7/D11/D4 of `docs/UI_PARITY_MATRIX.md`. Each one is a
+value the reference shows that this implementation deliberately does NOT
+fabricate, or a behavior outside the milestone's permitted scope. None of
+them is a rendering defect: everything the payload actually carries is
+rendered.
+
+### 56.1 Home result card - Japanese title and synopsis preview (matrix H1/H2/H11)
+
+- **Limitation:** the reference card shows a Japanese title under the title
+  (`body-sm`, tertiary, truncated) and a 2-line synopsis pinned to the card
+  bottom (`justify-between`). `SearchResultUi` has neither field.
+- **Why:** the `m=search` row does not carry them. The synopsis exists only
+  on the anime page, so rendering it per result would cost one request per
+  result row (AGENTS 10 forbids that) and the Japanese title is not in the
+  payload at all.
+- **Consequence:** the card is top-aligned instead of `justify-between`,
+  which follows from having no synopsis to pin (matrix H11).
+- **Risk Level:** Low (the card shows every field the source really ships;
+  nothing is invented - AGENTS 5).
+
+### 56.2 Bottom-nav Downloads badge (matrix H8)
+
+- **Limitation:** the reference shows a `min-w-16 h-16 bg-primary` count
+  pill on the Downloads tab; there is none.
+- **Why:** the badge means "active downloads", which requires wiring Room
+  download counts into the Home/nav ViewModel. The milestone's permitted
+  ViewModel scope is artwork and synopsis only.
+- **Risk Level:** Low (Downloads remains fully reachable and its screen is
+  unchanged; no wrong count is ever shown).
+
+### 56.3 Details top-bar bookmark is a navigation, not an in-place save (matrix D5)
+
+- **Limitation:** the reference bookmark is an `aria-pressed` save toggle
+  ("Saved" / "Add to watchlist") that persists per anime; ours navigates to
+  the Watchlist screen (content description `Open watchlist`).
+- **Why:** an in-place toggle needs watchlist-domain ViewModel/repository
+  state (read + write a saved flag for the current session), which is
+  outside this milestone's allowed scope.
+- **Risk Level:** Low (the watchlist itself works and is verified; the
+  deviation is a different interaction, not a broken one).
+
+### 56.4 Details hero metadata - year, score, type chips (matrix D6)
+
+- **Limitation:** the reference hero shows `TV · 2023 · 28 eps · 8.9`; the
+  Android hero shows only `N episodes` plus the real airing status.
+- **Why:** `AnimeInfo` (the details scan payload) carries no year, score or
+  content type. Adding them means model + parser + cache changes, which the
+  scope guard excludes (artwork and synopsis only).
+- **Risk Level:** Low (episode count and status - the two fields that ARE
+  shipped - are shown honestly).
+
+### 56.5 Details hero - Japanese title and genre chips (matrix D7)
+
+- **Limitation:** no JA title line and no genre chips render.
+- **Why:** neither field exists in the scan payload; fabricating them is
+  forbidden (AGENTS 5). The scroll-driven collapse already hides these
+  slots when they exist, so adding the fields later needs no layout change.
+- **Risk Level:** Low.
+
+### 56.6 Episode rows - Downloaded / Downloading state line (matrix D11)
+
+- **Limitation:** the reference row shows a `success`/`info` state line with
+  an icon for downloaded/downloading episodes; Details rows do not.
+- **Why:** that requires wiring Room download state into the Details
+  episode list - a ViewModel/data change outside this milestone's scope.
+  Download states remain fully surfaced on the Downloads screen, unchanged.
+- **Risk Level:** Low (no state is hidden from the app; it is simply not
+  duplicated onto this screen).
+
+### 56.7 Details top bar keeps the batch entry icon (matrix D4)
+
+- **Deviation:** the reference top bar is back + title + bookmark only; the
+  Android overview bar also carries the `Select episodes` (List) action.
+- **Why it was KEPT after evaluation:** `AnimeDetailsBatchScreenTest:185/195`
+  pins that action as the non-batch bar control, and the hero's `Batch
+  select` button is hidden whenever `title == null` (metadata lookup failed
+  while the release scan succeeded), so removing it would remove the only
+  batch entry in that state.
+- **Risk Level:** Low (one extra 48dp target; the batch flow itself is
+  unchanged and verified).
 
 [Back to Index](README.md)

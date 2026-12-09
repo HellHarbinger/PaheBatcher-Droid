@@ -5,12 +5,17 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Base64
 import com.pahebatcher.app.logging.AppLog
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.pahebatcher.app.domain.image.PosterHostGateway
+import com.pahebatcher.app.domain.image.PosterHostResult
+import com.pahebatcher.app.domain.image.PosterHostUrls
 import com.pahebatcher.app.domain.session.CloudflareSessionProvider
 import com.pahebatcher.app.domain.session.SessionPersistence
 import com.pahebatcher.app.domain.session.SessionRefreshSignal
@@ -19,7 +24,9 @@ import com.pahebatcher.app.logging.LogUrlSanitizer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
@@ -57,7 +65,7 @@ import kotlin.coroutines.resume
 class AndroidCloudflareSession(
     private val applicationContext: Context,
     private val sessionPersistence: SessionPersistence
-) : CloudflareSessionProvider {
+) : CloudflareSessionProvider, PosterHostGateway {
 
     companion object {
         private const val TAG = "CFSession"
@@ -79,6 +87,80 @@ class AndroidCloudflareSession(
          * after the page has finished loading.
          */
         private const val JSON_CAPTURE_TIMEOUT_MS = 5_000L
+
+        // --- Poster byte bridge (Phase B — PosterHostGateway) ---------------
+
+        /**
+         * Upper bound for one poster body — the ONE domain constant
+         * ([PosterHostUrls.MAX_POSTER_BYTES]) shared with the retriever's
+         * pre-cache check, so the JS reader and the native side can never
+         * disagree. Real posters measured 230–556 KB.
+         */
+        internal const val MAX_POSTER_BYTES = PosterHostUrls.MAX_POSTER_BYTES
+
+        /** Poll interval for the in-page fetch completion flag (bounded loop). */
+        internal const val POSTER_FETCH_POLL_MS = 250L
+
+        /**
+         * Per-evaluateJavascript payload ceiling when reading the base64 body
+         * back from the page — bounds every single bridge message regardless
+         * of image size.
+         */
+        internal const val POSTER_CHUNK_CHARS = 192_000
+
+        /**
+         * Fire a same-origin `fetch` inside the image-host document.
+         *
+         * The script returns `'FIRED'` immediately (evaluateJavascript does not
+         * await the returned promise on this WebView); completion is observed
+         * through `window[key]`, which stays `null` until a TERMINAL state is
+         * written — success (`b64` present) or a URL-free failure token
+         * (`status`/`html`/`nobody`/`oversize`/`fetch-error`). The body is
+         * streamed through a reader and cancelled past [MAX_POSTER_BYTES], so
+         * an oversized response never materialises on the JS heap. Every `|`
+         * inside interpolated values is scrubbed so the meta line stays a
+         * clean six-field record.
+         *
+         * The URL is interpolated only after [PosterHostUrls] accepted it —
+         * the charset gate excludes quotes/backslashes/newlines, so the
+         * script cannot be altered by its input.
+         */
+        internal const val POSTER_FETCH_START_JS =
+            "(function(u,k,max){window[k]=null;" +
+                "fetch(u,{credentials:'same-origin',redirect:'follow'}).then(function(r){" +
+                "var ct=(r.headers.get('content-type')||'').replace(/\\|/g,'/');" +
+                "var st=r.status;var fu=(r.url||u).replace(/\\|/g,'/');" +
+                "if(st!==200||ct.indexOf('text/html')===0||!r.body){" +
+                "window[k]={st:st,ct:ct,n:0,fu:fu,e:(st!==200?'status':" +
+                "(ct.indexOf('text/html')===0?'html':'nobody'))};return;}" +
+                "var parts=[];var total=0;var stopped=0;var reader=r.body.getReader();" +
+                "function pump(){return reader.read().then(function(res){" +
+                "if(res.done){stopped=2;return;}" +
+                "total+=res.value.length;" +
+                "if(total>max){stopped=1;try{reader.cancel();}catch(e){}" +
+                "window[k]={st:st,ct:ct,n:total,fu:fu,e:'oversize'};return;}" +
+                "parts.push(res.value);return pump();});}" +
+                "return pump().then(function(){if(stopped===1)return;" +
+                "var b=new Uint8Array(total);var off=0;" +
+                "for(var i=0;i<parts.length;i++){b.set(parts[i],off);off+=parts[i].length;}" +
+                "var s='';var CH=8192;" +
+                "for(var j=0;j<b.length;j+=CH){s+=String.fromCharCode.apply(null,b.subarray(j,j+CH));}" +
+                "window[k]={st:st,ct:ct,n:total,fu:fu,b64:btoa(s)};});})" +
+                ".catch(function(){window[k]={st:-1,ct:'',n:0,fu:'',e:'fetch-error'};});" +
+                "return 'FIRED';})"
+
+        /** Read the terminal fetch record; `PENDING` while still in flight. */
+        internal const val POSTER_FETCH_META_JS =
+            "(function(k){var p=window[k];if(!p)return 'PENDING';" +
+                "return 'PB|'+p.st+'|'+(p.ct||'')+'|'+p.n+'|'+(p.fu||'')+'|'+(p.e||'');})"
+
+        /** Read a bounded slice of the base64 payload stored on the page. */
+        internal const val POSTER_FETCH_CHUNK_JS =
+            "(function(a,b,k){var s=(window[k]&&window[k].b64)||'';return s.slice(a,b);})"
+
+        /** Best-effort removal of the per-request global (no leftovers). */
+        internal const val POSTER_FETCH_CLEAN_JS =
+            "(function(k){try{delete window[k];}catch(x){}return 'ok';})"
 
         /**
          * JavaScript that captures the page's DOM serialization (used for HTML requests).
@@ -919,6 +1001,260 @@ class AndroidCloudflareSession(
      * and could corrupt a literal backslash-then-letter in the serialized DOM.
      */
     private fun decodeJsonString(value: String?): String = decodeJsStringLiteral(value)
+
+    // ==================== Poster byte bridge (PosterHostGateway) ================
+
+    /**
+     * Monotonic key source for `window[...]` fetch records — each fetch owns a
+     * unique global so sequential fetches (and leftovers of cancelled ones)
+     * can never read another request's payload (stale-result protection).
+     */
+    private val posterFetchSequence = AtomicLong()
+
+    /**
+     * Phase B bridge: retrieve one poster's bytes through the ONE session
+     * WebView.
+     *
+     * Evidence this exists (Phase A, device-measured): native OkHttp receives
+     * 403 Cloudflare challenge pages for every `i.animepahe.pw` poster URL
+     * (cf_clearance is TLS-fingerprint bound), while a WebView document on
+     * that host performs a same-origin JS `fetch` and receives real
+     * `image/webp` bytes — including with credentials omitted (cookies are
+     * NOT required) and from a fresh WebView instance. Cross-origin fetch
+     * from the main-site document is CORS-refused (measured), which is why
+     * this method warms the WebView up to the image-host origin first.
+     *
+     * Discipline: called by the retriever WHILE the shared page lock is held
+     * (the same lock the HTTP bridge and resolver use), so the temporary
+     * client swap and the warm-up navigation can never interleave with
+     * another page operation. Never prompts, never reports a main-frame
+     * status, never logs URL/cookie material (AGENTS §10/§11).
+     */
+    override suspend fun fetchPosterBytes(url: String, timeoutMs: Long): PosterHostResult {
+        // Narrow-bridge contract: reject anything that is not a poster URL
+        // BEFORE touching the session (defence in depth — the retriever and
+        // the Coil factory gate have already checked the same rule).
+        if (!PosterHostUrls.isPosterUrl(url)) {
+            return PosterHostResult.failure("rejected-url")
+        }
+        val sessionInfo = ensureSession()
+        if (!sessionInfo.isReady) {
+            // Session-state semantics only, never a prompt: a missing poster
+            // must degrade silently to the placeholder.
+            return PosterHostResult.failure("session-not-ready")
+        }
+        return withContext(Dispatchers.Main) {
+            performPosterFetch(url, SystemClock.uptimeMillis() + timeoutMs)
+        }
+    }
+
+    /**
+     * The fetch itself, always on the main thread (WebView rule) with every
+     * wait bounded by [deadline] — navigation, completion poll, chunk read.
+     */
+    private suspend fun performPosterFetch(url: String, deadline: Long): PosterHostResult {
+        val wv = webView ?: return PosterHostResult.failure("webview-unavailable")
+
+        // 1) Same-origin document (measured: cross-origin is CORS-refused).
+        //    Warm up ONLY when parked elsewhere; never navigate any other host.
+        if (!PosterHostUrls.isImageHostUrl(wv.url)) {
+            if (!navigateToImageHost(wv, deadline)) {
+                return PosterHostResult.failure("warmup-failed")
+            }
+            if (!PosterHostUrls.isImageHostUrl(wv.url)) {
+                return PosterHostResult.failure("warmup-redirected")
+            }
+        }
+
+        // 2) Fire the fetch under a unique per-request key.
+        val key = "__pb_${posterFetchSequence.incrementAndGet()}"
+        try {
+            val started = evalJs(wv, "${POSTER_FETCH_START_JS}('$url','$key',$MAX_POSTER_BYTES)")
+            if (started != "FIRED") {
+                return PosterHostResult.failure("fetch-start-failed")
+            }
+
+            // 3) Bounded completion poll (cancellable delay — no busy waiting).
+            val meta = withTimeoutOrNull(remaining(deadline)) {
+                var found: String? = null
+                while (found == null) {
+                    currentCoroutineContext().ensureActive()
+                    val m = evalJs(wv, "${POSTER_FETCH_META_JS}('$key')")
+                    if (m != null && m.startsWith("PB|")) {
+                        found = m
+                    } else {
+                        delay(POSTER_FETCH_POLL_MS)
+                    }
+                }
+                found
+            } ?: return PosterHostResult.failure("fetch-timeout")
+
+            // 4) Parse the terminal record (JS scrubbed every '|' in values).
+            val parts = meta.split('|')
+            if (parts.size < 6 || parts[0] != "PB") {
+                return PosterHostResult.failure("bad-meta")
+            }
+            val status = parts[1].toIntOrNull() ?: -1
+            val contentType = parts[2]
+            val byteCount = parts[3].toLongOrNull() ?: -1L
+            val finalUrl = parts[4]
+            val errorToken = parts[5]
+            if (errorToken.isNotEmpty()) {
+                // Known URL-free tokens only (status/html/nobody/oversize/
+                // fetch-error) — anything unrecognised is normalised so a
+                // JS error string can never smuggle a URL into the logs.
+                val known = errorToken in setOf(
+                    "status", "html", "nobody", "oversize", "fetch-error",
+                )
+                return PosterHostResult.failure(
+                    if (known) "fetch:$errorToken" else "fetch-error",
+                    status,
+                )
+            }
+            if (status != 200) return PosterHostResult.failure("http-$status", status)
+            if (!contentType.startsWith("image/")) {
+                return PosterHostResult.failure("non-image-ct", status)
+            }
+            if (byteCount <= 0L || byteCount > MAX_POSTER_BYTES) {
+                return PosterHostResult.failure("bad-length", status)
+            }
+            // Redirects must stay on the image host (narrow-bridge rule).
+            if (!PosterHostUrls.isImageHostUrl(finalUrl)) {
+                return PosterHostResult.failure("redirected-off-host", status)
+            }
+
+            // 5) Bounded chunked read-back — every bridge message is ≤
+            //    POSTER_CHUNK_CHARS regardless of image size; the whole loop
+            //    is bounded by the remaining deadline.
+            val totalChars = ((byteCount + 2) / 3 * 4 + 4).toInt()
+            val b64 = withTimeoutOrNull(remaining(deadline)) {
+                val sb = StringBuilder(totalChars)
+                var offset = 0
+                while (offset < totalChars) {
+                    currentCoroutineContext().ensureActive()
+                    val end = minOf(offset + POSTER_CHUNK_CHARS, totalChars)
+                    val chunk = evalJs(wv, "${POSTER_FETCH_CHUNK_JS}($offset,$end,'$key')")
+                        ?: return@withTimeoutOrNull null
+                    if (chunk.isEmpty()) break
+                    sb.append(chunk)
+                    offset = end
+                }
+                sb.toString()
+            } ?: return PosterHostResult.failure("read-timeout", status)
+            if (b64.isEmpty()) return PosterHostResult.failure("empty-payload", status)
+
+            // 6) Decode OFF the main thread; the announced length must match.
+            val bytes = withContext(Dispatchers.Default) {
+                try {
+                    Base64.decode(b64, Base64.DEFAULT)
+                } catch (t: Throwable) {
+                    null
+                }
+            } ?: return PosterHostResult.failure("base64-decode", status)
+            if (bytes.size.toLong() != byteCount) {
+                return PosterHostResult.failure("length-mismatch", status)
+            }
+
+            AppLog.d(
+                TAG,
+                "Poster bytes retrieved: status=$status bytes=${bytes.size} ct=$contentType",
+            )
+            return PosterHostResult(
+                success = true,
+                bytes = bytes,
+                contentType = contentType,
+                statusCode = status,
+                error = null,
+                finalUrl = finalUrl,
+            )
+        } finally {
+            // Best-effort global cleanup — no page state left behind, even on
+            // cancellation (evalJs submits the script before any suspension,
+            // and each eval is individually bounded).
+            try {
+                evalJs(wv, "${POSTER_FETCH_CLEAN_JS}('$key')")
+            } catch (t: Throwable) {
+                // A WebView destroyed mid-fetch is irrelevant: the key dies
+                // with the page it lived on.
+            }
+        }
+    }
+
+    /**
+     * Navigate the shared WebView to the image-host origin so the JS fetch
+     * runs same-origin.
+     *
+     * Mirrors [performPageFetch]'s temporary-client discipline: swap in a
+     * silent client, navigate, wait bounded, ALWAYS restore (every exit path
+     * including cancellation — M3 hygiene). Deliberately NO
+     * `onReceivedHttpError` reporting: the image host answers its root with
+     * HTTP 401 + an empty document, which is a fully viable JS context
+     * (measured: readyState=complete, subsequent fetch succeeds) and must
+     * never reach session-refresh logic.
+     *
+     * @return true when a page finished loading at the requested origin.
+     */
+    private suspend fun navigateToImageHost(wv: WebView, deadline: Long): Boolean {
+        val allowed = remaining(deadline)
+        if (allowed <= 0L) return false
+        val loaded = CompletableDeferred<Boolean>()
+        val originalClient = wv.webViewClient
+        var restored = false
+        fun restoreClient() {
+            if (!restored) {
+                restored = true
+                try {
+                    wv.webViewClient = originalClient
+                } catch (t: Throwable) {
+                    // WebView already destroyed — nothing to restore.
+                }
+            }
+        }
+        try {
+            wv.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    loaded.complete(true)
+                }
+                // No onReceivedHttpError on purpose (see KDoc above).
+            }
+            wv.loadUrl(PosterHostUrls.IMAGE_ORIGIN + "/")
+            return withTimeoutOrNull(allowed) { loaded.await() } == true
+        } catch (e: CancellationException) {
+            // Propagate abandonment; finally restores the client either way.
+            throw e
+        } catch (t: Throwable) {
+            AppLog.w(TAG, "Poster warm-up navigation failed: ${t.javaClass.simpleName}")
+            return false
+        } finally {
+            restoreClient()
+        }
+    }
+
+    /**
+     * `evaluateJavascript` with a cancellable wait and a hard per-call bound.
+     *
+     * Returns the decoded string literal, `null` when the bound expires, the
+     * coroutine is cancelled while waiting (the script itself has already been
+     * submitted), or the WebView refuses the call (destroyed instance). A
+     * callback arriving after cancellation is dropped — never crashed on.
+     */
+    private suspend fun evalJs(wv: WebView, script: String): String? =
+        withTimeoutOrNull(JSON_CAPTURE_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    wv.evaluateJavascript(script) { value ->
+                        if (cont.isActive) cont.resume(decodeJsStringLiteral(value))
+                    }
+                } catch (t: Throwable) {
+                    // Destroyed WebView / no renderer — report "no result".
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+
+    /** Milliseconds left until [deadline] (never negative). */
+    private fun remaining(deadline: Long): Long =
+        (deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L)
 
     /**
      * Destroy the WebView instance. Must be called on the main thread.

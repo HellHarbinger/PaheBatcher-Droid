@@ -136,24 +136,57 @@ class AnimeRepository(
      * @param session Anime session UUID
      * @return Extracted title or "Unknown Anime"
      */
-    suspend fun fetchTitle(host: String, session: String): String {
+    suspend fun fetchTitle(host: String, session: String): String =
+        fetchAnimePage(host, session)?.title ?: "Unknown Anime"
+
+    /** What ONE anime-page fetch yielded: its title plus optional synopsis (R-3). */
+    data class AnimePageInfo(
+        val title: String,
+        /** `null` when the page carried no usable description. */
+        val synopsis: String?,
+    )
+
+    /**
+     * Fetch `GET /anime/{session}` ONCE and extract both the title and the
+     * synopsis (R-3) from the same bytes — the title path already downloads
+     * this page, so reading a second field from it costs zero extra requests
+     * (audit R-3, AGENTS §10).
+     *
+     * @return `null` when the page could not be fetched at all; a fetched
+     *   page always yields an [AnimePageInfo] (its title may be
+     *   "Unknown Anime" — the pre-existing fallback contract).
+     */
+    suspend fun fetchAnimePage(host: String, session: String): AnimePageInfo? {
         return try {
-            val html = httpClient.fetchHtml("https://$host/anime/$session") ?: return "Unknown Anime"
-            AnimePaheParser.extractTitle(html)
+            val html = httpClient.fetchHtml("https://$host/anime/$session") ?: return null
+            AnimePageInfo(
+                title = AnimePaheParser.extractTitle(html),
+                synopsis = AnimePaheParser.extractSynopsis(html),
+            )
         } catch (e: CancellationException) {
-            // DATA-004: propagate cancellation rather than reporting "Unknown Anime".
+            // DATA-004: propagate cancellation rather than reporting failure.
             throw e
         } catch (e: Exception) {
-            "Unknown Anime"
+            null
         }
     }
 
     /**
-     * Result of variant discovery, including the API title.
+     * Result of variant discovery, including the API title and the EXACT
+     * session's own search-row metadata (R-1/R-2).
+     *
+     * [posterUrl]/[statusRaw] are read ONLY from the row whose `session`
+     * equals the requested session: a normalized-title match proves the row
+     * is a related variant, NOT that it describes THIS session, so metadata
+     * from a title-matched sibling is deliberately discarded (audit R-3
+     * caveat — "exact-session proof"). `null` when the search response
+     * carried no row for this session.
      */
     data class DiscoveryResult(
         val sessions: List<String>,
-        val title: String
+        val title: String,
+        val posterUrl: String? = null,
+        val statusRaw: String? = null,
     )
 
     /**
@@ -165,18 +198,35 @@ class AnimeRepository(
      *
      * @param host AnimePahe domain
      * @param session Initial anime session UUID
+     * @param titleHint The anime page's own title when the caller already has
+     *   it (R-3 fetches that page exactly once per open). The live release
+     *   payload no longer ships the `anime` object the reference read its
+     *   search query from (DECISIONS 178), so a present hint replaces that
+     *   fetch entirely — one fewer request than the original flow. Blank or
+     *   `"Unknown Anime"` hints are rejected and the original
+     *   release-payload path runs unchanged.
      * @return DiscoveryResult with session list and API title
      */
-    suspend fun discoverVariantsWithTitle(host: String, session: String): DiscoveryResult {
-        // Fetch initial episode page to get title
-        val initialData = fetchEpisodePage(host, session, 1)
-        if (initialData == null) {
-            return DiscoveryResult(listOf(session), "")
-        }
+    suspend fun discoverVariantsWithTitle(
+        host: String,
+        session: String,
+        titleHint: String? = null,
+    ): DiscoveryResult {
+        val hint = titleHint?.trim()?.takeIf { it.isNotBlank() && it != "Unknown Anime" }
+        val title: String
+        if (hint != null) {
+            title = hint
+        } else {
+            // Fetch initial episode page to get title
+            val initialData = fetchEpisodePage(host, session, 1)
+            if (initialData == null) {
+                return DiscoveryResult(listOf(session), "")
+            }
 
-        val title = AnimePaheParser.extractAnimeTitle(initialData)
-        if (title.isBlank()) {
-            return DiscoveryResult(listOf(session), "")
+            title = AnimePaheParser.extractAnimeTitle(initialData)
+            if (title.isBlank()) {
+                return DiscoveryResult(listOf(session), "")
+            }
         }
 
         // Search for related sessions by title
@@ -184,6 +234,15 @@ class AnimeRepository(
         val sessions = mutableSetOf(session)
 
         val normalizedTitle = AnimePaheParser.normalizeTitle(title)
+
+        // R-1/R-2: the EXACT session's own row — the only row that describes
+        // this session. A normalized-title match among the rows below proves
+        // siblinghood, never identity, so sibling metadata is never adopted.
+        val exactRow = searchResults.firstOrNull { row ->
+            (row["session"] as? String) == session
+        }
+        val posterUrl = (exactRow?.get("poster") as? String)?.takeIf { it.isNotBlank() }
+        val statusRaw = (exactRow?.get("status") as? String)?.takeIf { it.isNotBlank() }
 
         for (result in searchResults) {
             val resultSession = result["session"] as? String ?: continue
@@ -194,7 +253,12 @@ class AnimeRepository(
             }
         }
 
-        return DiscoveryResult(sessions.toList(), title)
+        return DiscoveryResult(
+            sessions = sessions.toList(),
+            title = title,
+            posterUrl = posterUrl,
+            statusRaw = statusRaw,
+        )
     }
 
     /**

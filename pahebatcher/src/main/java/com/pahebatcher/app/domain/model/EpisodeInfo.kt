@@ -25,7 +25,20 @@ data class EpisodeInfo(
     val audio: String,
 
     /** Play page URL: https://{host}/play/{anime_session}/{episode_session} */
-    val playUrl: String
+    val playUrl: String,
+
+    /**
+     * A1 — the release payload's `data[].snapshot` frame (Stremio
+     * `videosSchema`), verified live as a non-null string on every item:
+     * `https://i.animepahe.pw/uploads/snapshots/<hex>/<hex>.sm.webp`.
+     *
+     * `null` when the source ships none — the row then renders its numbered
+     * fallback tile; a snapshot URL is never fabricated (AGENTS §5). Only the
+     * [com.pahebatcher.app.domain.image.PosterHostUrls]-gated host is ever
+     * requested, so a foreign host degrades to the same fallback instead of a
+     * doomed native fetch.
+     */
+    val snapshot: String? = null
 ) {
     /**
      * String representation of episode number.

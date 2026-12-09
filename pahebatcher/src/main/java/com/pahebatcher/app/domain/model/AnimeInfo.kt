@@ -92,6 +92,28 @@ data class AnimeInfo(
      * single-page anime looks like.
      */
     val loadedPages: Set<Int> = emptySet(),
+
+    /**
+     * R-1 — the poster URL of the EXACT session's search row, byte-for-byte as
+     * the source sent it, or `null` when discovery returned no row for this
+     * session (never constructed — AGENTS §5 / DECISIONS 44). Persisted with
+     * the scan-cache payload so a cache hit keeps the artwork.
+     */
+    val posterUrl: String? = null,
+
+    /**
+     * R-2 — the source's own airing status for the exact session's search
+     * row, or `null` when unknown/unrecognized. Never derived from episode
+     * counts.
+     */
+    val status: AnimeStatus? = null,
+
+    /**
+     * R-3 — the anime page's description, extracted from HTML the scan
+     * ALREADY fetches for its title (zero extra requests), or `null` when the
+     * page carried none. Persisted with the scan-cache payload.
+     */
+    val synopsis: String? = null,
 ) {
     /**
      * Get a specific variant by episode number and audio language.

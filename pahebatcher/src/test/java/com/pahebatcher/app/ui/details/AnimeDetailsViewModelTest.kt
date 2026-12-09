@@ -1241,6 +1241,157 @@ class AnimeDetailsViewModelTest {
         )
     }
 
+    // -----------------------------------------------------------------------
+    // R-1/R-2/R-3 — artwork & metadata reach the Details state (and persist)
+    // -----------------------------------------------------------------------
+
+    /** One EXACT-session search row carrying poster + status (R-1/R-2). */
+    private fun metadataSearch(session: String): String = """
+        {"data": [{"session": "$session", "title": "Test Anime", "type": "TV",
+        "year": 2024, "episodes": 2, "score": "8.5",
+        "poster": "https://i.animepahe.pw/uploads/posters/93a/abc.webp",
+        "status": "Finished Airing"}]}
+    """.trimIndent()
+
+    /** An anime page whose ONLY metadata carrier is the meta description (R-3). */
+    private fun animePageHtml(synopsis: String): String = """
+        <html><head><title>Test Anime</title>
+        <meta name="description" content="$synopsis">
+        </head><body><h1>Test Anime</h1></body></html>
+    """.trimIndent()
+
+    @Test
+    fun `poster status and synopsis reach the details state from ONE load`() = runTest {
+        givenVirtualMain()
+        val client = FakeHttpClient().apply {
+            stubJson("m=release", episodesPage())
+            stubJson("m=search", metadataSearch("sess-1"))
+            stubHtml("/anime/", animePageHtml("A boy trains to become the strongest ninja."))
+        }
+        val vm = newViewModel(client)
+
+        vm.load("sess-1")
+        testScheduler.advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertNull("the scan itself must still succeed", state.error)
+        assertFalse(state.loading)
+        assertEquals(
+            "https://i.animepahe.pw/uploads/posters/93a/abc.webp",
+            state.posterUrl,
+        )
+        assertEquals(
+            com.pahebatcher.app.domain.model.AnimeStatus.FINISHED_AIRING,
+            state.status,
+        )
+        assertEquals("A boy trains to become the strongest ninja.", state.synopsis)
+        assertTrue("episodes still load alongside the metadata", state.episodes.isNotEmpty())
+    }
+
+    @Test
+    fun `absent poster status and synopsis never break the details load`() = runTest {
+        givenVirtualMain()
+        // No m=search stub, no anime-page HTML: discovery finds no row for the
+        // session and the page fetch fails — exactly the worst-case metadata.
+        val client = FakeHttpClient().apply { stubJson("m=release", episodesPage()) }
+        val vm = newViewModel(client)
+
+        vm.load("sess-1")
+        testScheduler.advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertNull("metadata absence is NOT a scan error", state.error)
+        assertFalse(state.loading)
+        assertTrue(state.episodes.isNotEmpty())
+        assertNull("no URL → monogram, never a constructed URL", state.posterUrl)
+        assertNull("no source status → no status", state.status)
+        assertNull("no synopsis → NO hero synopsis", state.synopsis)
+    }
+
+    @Test
+    fun `a fresh cache hit serves persisted artwork and metadata with ZERO requests`() = runTest {
+        givenVirtualMain()
+        // No stubs at all: if anything reaches the network, it answers null
+        // and the assertions below fail.
+        val client = FakeHttpClient()
+        val vm = newViewModel(client)
+        // Persist exactly what a prior scan stored (payload keys from DECISIONS 175).
+        ScanCacheRepository(scanCacheDao).saveScanCache(
+            com.pahebatcher.app.domain.model.AnimeInfo(
+                session = "sess-1",
+                title = "Cached Anime",
+                host = "animepahe.com",
+                episodes = listOf(
+                    com.pahebatcher.app.domain.model.EpisodeInfo(
+                        1f, "ep1", "Ep 1", "Sub", "jpn", "url1",
+                    ),
+                ),
+                posterUrl = "https://i.animepahe.pw/uploads/posters/93a/abc.webp",
+                status = com.pahebatcher.app.domain.model.AnimeStatus.CURRENTLY_AIRING,
+                synopsis = "Persisted synopsis.",
+            ),
+            cacheTtlMinutes = 60,
+        )
+
+        vm.load("sess-1")
+        testScheduler.advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertNull(state.error)
+        assertEquals("the cache answers with ZERO requests", 0, client.requestedUrls.size)
+        assertEquals("Cached Anime", state.title)
+        assertEquals(
+            "https://i.animepahe.pw/uploads/posters/93a/abc.webp",
+            state.posterUrl,
+        )
+        assertEquals(
+            com.pahebatcher.app.domain.model.AnimeStatus.CURRENTLY_AIRING,
+            state.status,
+        )
+        assertEquals("Persisted synopsis.", state.synopsis)
+        assertTrue(state.episodes.isNotEmpty())
+    }
+
+    @Test
+    fun `synopsis survives a repeat load of the same session with ZERO extra requests`() = runTest {
+        givenVirtualMain()
+        val client = FakeHttpClient().apply {
+            stubJson("m=release", episodesPage())
+            stubJson("m=search", metadataSearch("sess-1"))
+            stubHtml("/anime/", animePageHtml("Persisted synopsis text."))
+        }
+        val vm = newViewModel(client)
+
+        vm.load("sess-1")
+        testScheduler.advanceUntilIdle()
+        assertEquals(
+            "the first load extracts the synopsis",
+            "Persisted synopsis text.",
+            vm.uiState.value.synopsis,
+        )
+
+        // Navigation back / rotation re-seeds the SAME session: the completed
+        // load is kept (existing guard), so the synopsis must survive it and
+        // no request may be repeated. The hero's expanded/collapsed PRESENTATION
+        // is scroll-driven screen state now (spec §7 line 173) — the ViewModel
+        // carries the text only.
+        val requestsBefore = client.requestedUrls.size
+        vm.load("sess-1")
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(
+            "the synopsis survives the same-session load guard",
+            "Persisted synopsis text.",
+            vm.uiState.value.synopsis,
+        )
+        assertEquals(
+            "the completed scan is kept, not re-run",
+            requestsBefore,
+            client.requestedUrls.size,
+        )
+        assertEquals("episodes untouched by a repeat load", 2, vm.uiState.value.episodes.size)
+    }
+
     /** Per-URL scripted client (same seam as HomeViewModelTest's). */
     private class ScriptedHttpClient(
         private val respond: suspend (url: String) -> String?,

@@ -3,6 +3,7 @@ package com.pahebatcher.app.data.repository
 import com.pahebatcher.app.data.remote.parser.AnimePaheParser
 import com.pahebatcher.app.data.remote.parser.EpisodePageKind
 import com.pahebatcher.app.domain.model.AnimeInfo
+import com.pahebatcher.app.domain.model.AnimeStatus
 import com.pahebatcher.app.domain.model.EpisodeInfo
 import com.pahebatcher.app.domain.model.ScanProgress
 import com.pahebatcher.app.domain.util.EpisodePaging
@@ -150,20 +151,36 @@ class EpisodeRepository(
             }
         }
 
-        // 2. Discover all variants (also extracts API title)
-        val discoveryResult = animeRepository.discoverVariantsWithTitle(host, session)
+        // 2. Fetch the anime page ONCE — title (existing behavior) plus the
+        //    synopsis (R-3) from the same bytes; zero extra requests. Its
+        //    title is ALSO the discovery search query: the live release
+        //    payload no longer ships the `anime` object the reference read
+        //    its query from (DECISIONS 178), and using the page title
+        //    replaces discovery's own now-redundant page-1 fetch — the total
+        //    request count does not grow.
+        val page = animeRepository.fetchAnimePage(host, session)
+        val htmlTitle = page?.title ?: "Unknown Anime"
+
+        // 3. Discover all variants (also extracts exact-session poster/status)
+        val discoveryResult = animeRepository.discoverVariantsWithTitle(host, session, htmlTitle)
         val allSessions = discoveryResult.sessions
         val apiTitle = discoveryResult.title
+        // R-2: only a recognized source value becomes an enum; UNKNOWN/null
+        // is carried as "no status" (never inferred from episode counts).
+        val status = discoveryResult.statusRaw
+            ?.let { AnimeStatus.fromRaw(it) }
+            ?.takeIf { it != AnimeStatus.UNKNOWN }
 
-        // 3. Fetch title — prefer HTML title, fall back to API title
-        val htmlTitle = animeRepository.fetchTitle(host, session)
         val title = if (htmlTitle != "Unknown Anime") htmlTitle else apiTitle.ifBlank { "Unknown Anime" }
 
         // 4. Create initial AnimeInfo
         var anime = AnimeInfo(
             session = session,
             title = title,
-            host = host
+            host = host,
+            posterUrl = discoveryResult.posterUrl,
+            status = status,
+            synopsis = page?.synopsis,
         )
 
         // 5. Scan episodes from all sessions
@@ -452,12 +469,22 @@ class EpisodeRepository(
             }
         }
 
-        // 2. Variant discovery (this itself reads page 1 of the opened session)
-        //    and the title — the same two steps [scan] starts with.
-        val discovery = animeRepository.discoverVariantsWithTitle(host, session)
+        // 2. The anime page ONCE — title + synopsis (R-3) — then variant
+        //    discovery WITH that title as its query, so discovery is
+        //    search-only and reads no episode page itself (DECISIONS 178:
+        //    the release payload no longer ships `anime.title`); this
+        //    replaces discovery's own redundant page-1 fetch below — net
+        //    requests do not grow.
+        val page = animeRepository.fetchAnimePage(host, session)
+        val htmlTitle = page?.title ?: "Unknown Anime"
+
+        val discovery = animeRepository.discoverVariantsWithTitle(host, session, htmlTitle)
         val sessions = discovery.sessions
         val apiTitle = discovery.title
-        val htmlTitle = animeRepository.fetchTitle(host, session)
+        // R-2: exact-session status, same rule as [scan].
+        val status = discovery.statusRaw
+            ?.let { AnimeStatus.fromRaw(it) }
+            ?.takeIf { it != AnimeStatus.UNKNOWN }
         val title = if (htmlTitle != "Unknown Anime") htmlTitle else apiTitle.ifBlank { "Unknown Anime" }
 
         onProgress(ScanProgress(sessionIndex = 1, sessionCount = sessions.size, page = 0))
@@ -553,6 +580,9 @@ class EpisodeRepository(
             apiLastPage = meta?.lastPage,
             variantSessions = sessions,
             loadedPages = if (readable) setOf(1) else emptySet(),
+            posterUrl = discovery.posterUrl,
+            status = status,
+            synopsis = page?.synopsis,
         )
 
         // 7. Persist what was really read, and only that: a listing that turned

@@ -55,6 +55,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -63,7 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.pahebatcher.app.ui.common.OfflineBanner
-import com.pahebatcher.app.ui.common.PosterThumb
+import com.pahebatcher.app.ui.common.PosterImage
 import com.pahebatcher.app.ui.common.SectionLabel
 import com.pahebatcher.app.ui.common.SkeletonBar
 import com.pahebatcher.app.ui.common.StitchCard
@@ -74,7 +76,6 @@ import com.pahebatcher.app.ui.common.StitchTopBar
 import com.pahebatcher.app.ui.common.SweepTrack
 import com.pahebatcher.app.ui.common.TelemetrySmall
 import com.pahebatcher.app.ui.common.skeletonPulse
-import com.pahebatcher.app.ui.mapper.PosterUiState
 import com.pahebatcher.app.ui.mapper.SearchResultUi
 import com.pahebatcher.app.ui.preview.PreviewScaffold
 import com.pahebatcher.app.ui.preview.previewEmptyResultsState
@@ -165,7 +166,7 @@ fun HomeScreen(
                         .testTag("home_watchlist"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.List,
+                        imageVector = StitchIcons.Bookmarks,
                         contentDescription = "Watchlist",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -663,7 +664,7 @@ private fun ResultCountRow(count: Int, loading: Boolean) {
 
 /**
  * Mockup result card: `surface-2` / `rounded-md` / `p-md`, an 80×112 poster and
- * the title + type/year/episode/score telemetry. The mockup's Japanese title
+ * the title + status/year/episode/score telemetry. The mockup's Japanese title
  * and synopsis lines are omitted — neither exists in the data model (§10).
  */
 @Composable
@@ -692,13 +693,20 @@ private fun SearchResultCard(result: SearchResultUi, onClick: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val meta = listOfNotNull(
-                result.type,
+            // R-2: the source's own status leads the telemetry so "is it
+            // done?" is answerable at a glance; `null` (absent/unrecognized)
+            // simply renders nothing — never "Unknown" (AGENTS §5).
+            val leading = listOfNotNull(
+                result.status?.displayLabel(compact = true),
                 result.year?.toString(),
                 result.episodes?.let { "$it eps" },
-                result.score,
             )
-            if (meta.isNotEmpty()) {
+            // H3: the reference splits the line by token colour — everything
+            // but the SCORE stays secondary, and `· 8.9` alone carries
+            // `text-info` (#4DE4E8 = tertiary). Still ONE node, so the pinned
+            // telemetry text contract is unchanged.
+            val score = result.score
+            if (result.type != null || leading.isNotEmpty() || score != null) {
                 Spacer(Modifier.height(StitchSpacing.xs))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(StitchSpacing.xs),
@@ -716,14 +724,24 @@ private fun SearchResultCard(result: SearchResultUi, onClick: () -> Unit) {
                                 .padding(horizontal = StitchSpacing.xs, vertical = 1.dp),
                         )
                     }
-                    val rest = listOfNotNull(
-                        result.year?.toString(),
-                        result.episodes?.let { "$it eps" },
-                        result.score,
-                    )
-                    if (rest.isNotEmpty()) {
+                    if (leading.isNotEmpty() || score != null) {
+                        val line = (leading + listOfNotNull(score))
+                            .joinToString(" · ", prefix = "· ")
+                        val telemetry = if (score == null) {
+                            AnnotatedString(line)
+                        } else {
+                            // The score is the LAST segment, separator included
+                            // — exactly the reference's `· 8.9` span.
+                            AnnotatedString.Builder(line).apply {
+                                addStyle(
+                                    SpanStyle(color = MaterialTheme.colorScheme.tertiary),
+                                    start = line.lastIndexOf(" · ") + 1,
+                                    end = line.length,
+                                )
+                            }.toAnnotatedString()
+                        }
                         TelemetrySmall(
-                            text = "· " + rest.joinToString(" · "),
+                            text = telemetry,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
@@ -960,21 +978,17 @@ private fun ErrorPanelContent(message: String, onRetry: () -> Unit) {
 }
 
 /**
- * §15 poster slot — rendering keyed on the explicit four-state model. Every
- * state resolves to the honest title-initial monogram over the real title with
- * the §21.1 `"<title> poster"` description; the future image loader (§15
- * rule 3 — no Coil/Glide, §32) may replace the glyph, never the semantics.
+ * §15 poster slot — rendering keyed on the explicit four-state model.
+ * [PosterImage] resolves every state: states 1–3 load the real parsed URL
+ * (monogram underlay while loading and on failure), state 4 renders the
+ * honest title-initial monogram; the §21.1 `"<title> poster"` description
+ * holds for all of them.
  */
 @Composable
 private fun PosterSlot(result: SearchResultUi, modifier: Modifier = Modifier) {
-    val posterTitle = when (val poster = result.poster) {
-        is PosterUiState.Placeholder -> poster.title
-        is PosterUiState.Available -> result.title
-        is PosterUiState.Loading -> result.title
-        is PosterUiState.Failed -> result.title
-    }
-    PosterThumb(
-        title = posterTitle,
+    PosterImage(
+        poster = result.poster,
+        title = result.title,
         width = 80.dp,
         height = 112.dp,
         modifier = modifier,

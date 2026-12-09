@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
+import java.util.regex.Matcher
 import java.util.regex.Pattern
 
 /**
@@ -45,6 +47,41 @@ object AnimePaheParser {
     private val WATCH_PREFIX_REGEX = Regex("^Watch\\s+", RegexOption.IGNORE_CASE)
     private val NON_WORD_OR_SPACE_REGEX = Regex("[^\\w\\s]")
     private val SPACE_RUN_REGEX = Regex("\\s+")
+
+    // R-3 — anime-page description extraction. Compiled ONCE (NET-005 rule):
+    // these run against every non-cached Details load.
+    private val META_TAG_PATTERN =
+        Pattern.compile("<meta\\b[^>]*>", Pattern.CASE_INSENSITIVE)
+    private val META_ATTR_PATTERN = Pattern.compile(
+        "([a-zA-Z_:][a-zA-Z0-9_:.\\-]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))",
+        Pattern.CASE_INSENSITIVE,
+    )
+    private val JSON_LD_SCRIPT_PATTERN = Pattern.compile(
+        "<script[^>]*type\\s*=\\s*[\"']application/ld\\+json[\"'][^>]*>(.*?)</script>",
+        Pattern.CASE_INSENSITIVE or Pattern.DOTALL,
+    )
+    // C1 — the anime page's OWN synopsis section. Measured live (2026-12-09,
+    // Naruto through the session WebView): `<meta name="description">` and
+    // `og:description` both ship the SAME 60-char SEO hook, JSON-LD carries no
+    // description at all, while `<div class="anime-synopsis">` holds the full
+    // multi-paragraph body — so this carrier has to be tried FIRST or the
+    // complete synopsis is silently dropped (DECISIONS 183).
+    private val ANIME_SYNOPSIS_PATTERN = Pattern.compile(
+        "<div\\b[^>]*class\\s*=\\s*[\"'][^\"']*\\banime-synopsis\\b[^\"']*[\"'][^>]*>" +
+            "(.*?)</div>",
+        Pattern.CASE_INSENSITIVE or Pattern.DOTALL,
+    )
+    private val NUMERIC_ENTITY_PATTERN = Pattern.compile("&#(x?[0-9a-fA-F]+);")
+    private val NAMED_ENTITIES = mapOf(
+        "&amp;" to "&",
+        "&lt;" to "<",
+        "&gt;" to ">",
+        "&quot;" to "\"",
+        "&apos;" to "'",
+        "&#39;" to "'",
+        "&#039;" to "'",
+        "&nbsp;" to " ",
+    )
 
     /**
      * Parse anime URL to extract host and session UUID.
@@ -89,6 +126,12 @@ object AnimePaheParser {
      * Parse search results from API response JSON.
      * Ported from Python AnimePaheScanner.search().
      *
+     * R-1/R-2: the whitelist now also reads `poster` and `status` — both are
+     * multi-source confirmed fields of the raw `m=search` payload (audit §0.2).
+     * A missing/null/typed-wrong field becomes `""` exactly like `type`/
+     * `score`, so downstream mappers decide what an empty value means; the
+     * parser never synthesizes a URL or a status.
+     *
      * @param jsonData Raw JSON response from search API
      * @return List of search result dictionaries
      */
@@ -106,7 +149,16 @@ object AnimePaheParser {
                     "type" to (item["type"]?.jsonPrimitive?.contentOrNull ?: ""),
                     "year" to (item["year"]?.jsonPrimitive?.intOrNull ?: 0),
                     "episodes" to (item["episodes"]?.jsonPrimitive?.intOrNull ?: 0),
-                    "score" to (item["score"]?.jsonPrimitive?.contentOrNull ?: "")
+                    "score" to (item["score"]?.jsonPrimitive?.contentOrNull ?: ""),
+                    // R-1/R-2: read as a STRING primitive only — a typed-wrong
+                    // value (number, object) degrades this row's field to ""
+                    // without throwing, so one malformed row can never discard
+                    // the whole result list (NET-011). Parens are required:
+                    // `?:` binds looser than infix `to`.
+                    "poster" to ((item["poster"] as? JsonPrimitive)
+                        ?.takeIf { it.isString }?.contentOrNull ?: ""),
+                    "status" to ((item["status"] as? JsonPrimitive)
+                        ?.takeIf { it.isString }?.contentOrNull ?: ""),
                 )
                 results.add(result)
             }
@@ -156,6 +208,14 @@ object AnimePaheParser {
                 }
                 val fansub = (item["fansub"]?.jsonPrimitive?.contentOrNull ?: "").trim()
                 val displayTitle = if (title == "?") "" else title
+                // A1 — the live `snapshot` frame (verified: string URL on the
+                // image host, or absent). Non-string/blank values read as null
+                // so the row renders its numbered fallback, never a broken URL.
+                val snapshot = (item["snapshot"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.contentOrNull
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
 
                 episodes.add(
                     EpisodeInfo(
@@ -164,6 +224,7 @@ object AnimePaheParser {
                         title = displayTitle,
                         fansub = fansub,
                         audio = audio,
+                        snapshot = snapshot,
                         playUrl = "https://$host/play/$session/$epSession"
                     )
                 )
@@ -215,6 +276,137 @@ object AnimePaheParser {
         }
 
         return "Unknown Anime"
+    }
+
+    /**
+     * R-3 — extract the anime page's synopsis/description.
+     *
+     * Tries, in order, the three carriers the page already ships (the HTML is
+     * fetched by the existing title path — this adds ZERO requests):
+     *
+     * 1. `<meta name="description">`
+     * 2. `<meta property="og:description">` (Open Graph)
+     * 3. the `description` of a JSON-LD (`application/ld+json`) block —
+     *    top-level object first, then the first entry of a top-level
+     *    `@graph` array (the common schema.org shape)
+     *
+     * Attribute order inside `<meta>` is irrelevant (every attribute of the
+     * tag is read). HTML entities are decoded, residual tags stripped, and a
+     * blank/absent result at one carrier falls through to the next. Returns
+     * `null` when NO carrier yields usable text — an absent synopsis is
+     * rendered as "no section", never as an empty string or a placeholder
+     * (AGENTS §5).
+     */
+    fun extractSynopsis(html: String): String? {
+        val carriers = sequence {
+            // The page's own synopsis section FIRST: it is the only carrier
+            // that ships the complete text (meta/og are single-sentence SEO
+            // hooks — live measurement in DECISIONS 183).
+            pageSynopsisSection(html)?.let { yield(it) }
+            metaContent(html, "name", "description")?.let { yield(it) }
+            metaContent(html, "property", "og:description")?.let { yield(it) }
+            jsonLdDescription(html)?.let { yield(it) }
+        }
+        // A carrier that cleans to nothing falls through to the next one —
+        // only a genuinely absent/blank synopsis everywhere yields null.
+        return carriers
+            .mapNotNull { raw -> cleanSynopsis(raw).takeIf { it.isNotBlank() } }
+            .firstOrNull()
+    }
+
+    /**
+     * Inner HTML of `<div class="anime-synopsis">…</div>` — the synopsis the
+     * anime page actually renders. Tag stripping, entity decoding and
+     * whitespace collapsing are [cleanSynopsis]'s job; a blank section simply
+     * yields a blank carrier so the chain falls through to meta/og/JSON-LD.
+     */
+    private fun pageSynopsisSection(html: String): String? {
+        val matcher = ANIME_SYNOPSIS_PATTERN.matcher(html)
+        return if (matcher.find()) matcher.group(1) else null
+    }
+
+    /** The `content` of the FIRST `<meta>` whose [attributeName] equals [attributeValue]. */
+    private fun metaContent(html: String, attributeName: String, attributeValue: String): String? {
+        val tagMatcher = META_TAG_PATTERN.matcher(html)
+        while (tagMatcher.find()) {
+            val tag = tagMatcher.group() ?: continue
+            val attrMatcher = META_ATTR_PATTERN.matcher(tag)
+            var name: String? = null
+            var content: String? = null
+            while (attrMatcher.find()) {
+                val key = (attrMatcher.group(1) ?: "").lowercase()
+                val value = attrMatcher.group(2)
+                    ?: attrMatcher.group(3)
+                    ?: attrMatcher.group(4)
+                    ?: ""
+                when (key) {
+                    "name", "property" -> if (name == null) name = value
+                    "content" -> if (content == null) content = value
+                }
+            }
+            if (name.equals(attributeValue, ignoreCase = true)) {
+                content?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** The first string `description` found in any JSON-LD block of the page. */
+    private fun jsonLdDescription(html: String): String? {
+        val scriptMatcher = JSON_LD_SCRIPT_PATTERN.matcher(html)
+        while (scriptMatcher.find()) {
+            val body = scriptMatcher.group(1)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val description = try {
+                when (val root = json.parseToJsonElement(body)) {
+                    is JsonObject -> root.stringDescription() ?: graphDescription(root)
+                    else -> null
+                }
+            } catch (e: Exception) {
+                // A malformed JSON-LD block simply carries no synopsis.
+                null
+            }
+            if (description != null) return description
+        }
+        return null
+    }
+
+    /** `description` of the first object inside a top-level `@graph` array. */
+    private fun graphDescription(root: JsonObject): String? =
+        (root["@graph"] as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            ?.firstNotNullOfOrNull { it.stringDescription() }
+
+    private fun JsonObject.stringDescription(): String? =
+        this["description"]?.jsonPrimitive?.contentOrNull
+
+    /** Decode entities, strip residual tags, collapse whitespace, trim. */
+    private fun cleanSynopsis(raw: String): String {
+        var text = raw
+        for ((entity, replacement) in NAMED_ENTITIES) {
+            text = text.replace(entity, replacement, ignoreCase = true)
+        }
+        val entityMatcher = NUMERIC_ENTITY_PATTERN.matcher(text)
+        // StringBuffer (API 1) — the StringBuilder overloads of
+        // appendReplacement/appendTail are API 34+ and minSdk is 32.
+        val decoded = StringBuffer(text.length)
+        while (entityMatcher.find()) {
+            val code = entityMatcher.group(1) ?: continue
+            val codePoint = if (code.startsWith("x") || code.startsWith("X")) {
+                code.substring(1).toIntOrNull(16)
+            } else {
+                code.toIntOrNull(10)
+            }
+            val replacement = codePoint?.takeIf { it in 32..0x10FFFF }
+                ?.let { String(Character.toChars(it)) }
+                ?: entityMatcher.group()
+            // quoteReplacement keeps '\' and '$' in decoded text literal.
+            entityMatcher.appendReplacement(decoded, Matcher.quoteReplacement(replacement))
+        }
+        entityMatcher.appendTail(decoded)
+        return decoded.toString()
+            .replace(HTML_TAG_REGEX, " ")
+            .replace(SPACE_RUN_REGEX, " ")
+            .trim()
     }
 
     /**

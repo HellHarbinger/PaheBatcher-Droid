@@ -295,6 +295,54 @@ is backed by data it has.
 | **R-3** | Anime Details | synopsis/status/year/type (R3 page **or** R1 row already fetched during variant discovery) | C — fetched and dropped on the normal path (discovery search) and the fallback path (anime page) | repository projection → `AnimeDetailsUiState` new optional fields → hero section | the editorial screen finally carries the description the Stitch mockup sketches; answers "what is this?" without leaving the app | collapsible `SYNOPSIS` section under the hero; metadata row beside the title | No new endpoint (page/row already fetched); requires HTML-field verification before implementation |
 | **R-4** | Watchlist | `quality`, `audioLang` (L3) | D — persisted, never projected | `WatchlistUiState` row projection + one chip | parity with Sessions rows; users see what they're downloading without opening the entry | row metadata line under the title | No |
 
+**Implementation status — R-1…R-4 implemented and verified (2026-12-08,
+`feature/anime-metadata-artwork`).** All four P1 rows are now live:
+
+* **R-1 — posters.** Coil 3.6.3 (DECISIONS 174, AGENTS §17-verified) behind the
+  single reusable `ui/common/PosterImage.kt` component. Pipeline: parser
+  whitelist → `SearchResultUi` / `RelinkCandidate` / scan-cache payload →
+  Home rows (80×112), Details hero (112×160), Watchlist rows (56×80) and
+  relink candidates (40×56). Explicit four-state contract (missing / loading /
+  success / error) with monogram fallback, slot-bounded decodes, the pinned
+  `"<title> poster"` description in every state, and no URL logging. The
+  "image-loading dependency decision" blocker above is resolved. Live
+  delivery runs through the session-WebView retrieval bridge (DECISIONS
+  179); LIMITATIONS 55.1 corrected.
+* **R-2 — status.** `AnimeStatus` enum (parser → domain → mapper → UI); Home
+  leads the telemetry line with the compact label, the Details hero carries
+  the full source label; absent/unrecognized renders nothing (never
+  "Unknown"); never inferred from episode counts. Rendered as telemetry text,
+  not chips (DECISIONS 177).
+* **R-3 — synopsis.** `extractSynopsis()` on the anime-page HTML the scan
+  already fetches — meta description → `og:description` → JSON-LD, HTML
+  entities decoded, **zero extra requests** (DECISIONS 176). Collapsible
+  `SYNOPSIS` section gated on real text only; expand flag in ViewModel state;
+  genres deliberately not displayed.
+* **R-4 — preference line.** Persisted `quality`/`audioLang` → compact
+  `1080p · JPN` line on Watchlist rows; unset/`any`/blank renders no line
+  (DECISIONS 177).
+
+Persistence rides inside the existing `scan_cache.episodesJson` payload — no
+Room schema change (DECISIONS 175). One source-side change was found and
+fixed during live verification: the real `m=release` payload no longer ships
+the `anime` object the discovery search query came from, so discovery now
+searches by the anime-page title it already fetches (zero extra requests,
+DECISIONS 178). Verification: JVM suites (parser, mapper, repository, cache,
+ViewModel, `preferenceLine`, `AnimeStatus`, title-hint discovery) in the
+full unit run **1295 tests / 0 failures**, plus **16/16 on-device render
+tests** in `PosterMetadataRenderTest` (four poster states incl. a loopback
+success decode and stale-frame drop, Home/Details/Watchlist exact telemetry
+strings, synopsis expand/collapse + 48dp target, fontScale 2). Live on
+device: Home search rows render the status telemetry, Details renders
+`· N episodes · Finished Airing` + the real synopsis (meta-description
+source) with working expand/collapse, and the scan-cache payload persists
+`status`/`poster_url`/`synopsis`; live poster IMAGE delivery was
+Cloudflare-blocked over native HTTP (LIMITATIONS §55.1) and was subsequently
+SOLVED through the session-WebView retrieval bridge (DECISIONS 179): real
+artwork now renders in Home rows and the Details hero with saved screenshot
+evidence, while failure still degrades to the framed monogram. Full-battery
+numbers: `PARITY.md` / `ROADMAP.md`.
+
 ### P2 — useful, moderate value
 
 | ID | Screen | Field(s) | Class | Benefit / placement | API/arch change? |
@@ -304,6 +352,23 @@ is backed by data it has.
 | R-7 | Watchlist | `downloadedEpisodesJson` count | D | `N downloaded` count line | No |
 | R-8 | Player overlay | stream `resolution` + `audio` | D/E | `1080p · JPN` in top overlay; needs `PlayerUiState` projection only | No API change; narrow state addition |
 | R-9 | Details rows | `snapshot` thumbnail | C | richer rows; same image-loader decision as R-1 | Dependency decision (R-1) |
+
+**Implementation status — R-9 implemented and verified (2026-12-09,
+`feature/anime-metadata-artwork`).** The release JSON's `snapshot` field
+(measured live: `https://i.animepahe.pw/uploads/snapshots/…`, `200
+image/webp`, decoded 600×338) now renders as the Details row's 64×40dp
+`object-cover` thumbnail through the same session-WebView image path R-1
+established (DECISIONS 180). Rows whose release ships no frame keep the
+numbered tile at identical geometry (stable row height, never a fabricated
+URL); the value rides the existing `scan_cache.episodesJson` payload as a 7th
+key (missing/blank/JsonNull → null, no Room schema change); the row slot
+gates on a plain http(s) URL while host policy stays at the fetcher factory;
+no repeated requests (Coil memory/disk cache + the existing single-flight
+retriever). Verified: parser + cache unit tests, `EpisodeSnapshotRenderTest`
+6/6 on device, live evidence 8/8 release items + 1/1 movie item shipping
+snapshots, and pixel-measured artwork in device screenshot
+`04_episode_rows_artwork.png`. The §5 "image loading (R-1, R-9)" blocker is
+resolved for both rows.
 
 ### P3 — optional / cosmetic
 

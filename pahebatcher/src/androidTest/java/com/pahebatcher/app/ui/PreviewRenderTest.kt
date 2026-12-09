@@ -21,9 +21,13 @@ import com.pahebatcher.app.ui.console.ConsoleEntriesPreview
 import com.pahebatcher.app.ui.details.BatchDefaultSelectionPreview
 import com.pahebatcher.app.ui.details.BatchOverriddenAudioPreview
 import com.pahebatcher.app.ui.details.BatchSelectedEpisodesPreview
+import com.pahebatcher.app.ui.details.DetailsHeroCollapsedPreview
+import com.pahebatcher.app.ui.details.DetailsHeroExpandedLongSynopsisPreview
 import com.pahebatcher.app.ui.details.DetailsLoadingPreview
 import com.pahebatcher.app.ui.details.DetailsOverviewPreview
 import com.pahebatcher.app.ui.details.DetailsResolvedStreamPreview
+import com.pahebatcher.app.ui.details.EpisodeRowArtworkPreview
+import com.pahebatcher.app.ui.details.EpisodeRowFallbackPreview
 import com.pahebatcher.app.ui.details.ResolutionFailedPreview
 import com.pahebatcher.app.ui.details.ResolutionResolvedPreview
 import com.pahebatcher.app.ui.details.ResolutionResolvingPreview
@@ -186,6 +190,24 @@ class PreviewRenderTest {
 
     @Test fun detailsResolvedStream() = render("details_resolved_stream") {
         DetailsResolvedStreamPreview()
+    }
+
+    @Test fun detailsHeroExpandedLongSynopsis() = render("details_hero_expanded_long_synopsis") {
+        DetailsHeroExpandedLongSynopsisPreview()
+    }
+
+    @Test fun detailsHeroCollapsed() = render("details_hero_collapsed") {
+        DetailsHeroCollapsedPreview()
+    }
+
+    // --- Episode row artwork (A1) ------------------------------------------
+
+    @Test fun episodeRowArtwork() = render("episode_row_artwork") {
+        EpisodeRowArtworkPreview()
+    }
+
+    @Test fun episodeRowFallback() = render("episode_row_fallback") {
+        EpisodeRowFallbackPreview()
     }
 
     // --- Batch selection ----------------------------------------------------

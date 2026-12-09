@@ -121,6 +121,8 @@ class AppViewModelFactory(
                 configProvider = { container.appConfig.currentAppContext() },
                 // offline banner + guarded check/relink.
                 networkMonitor = container.networkMonitor,
+                // R-1: row artwork joined from the scan cache by session.
+                scanCacheRepository = container.scanCacheRepository,
             ) as T
 
         // Session Manager entry (DECISIONS 110 — Sessions is pushed

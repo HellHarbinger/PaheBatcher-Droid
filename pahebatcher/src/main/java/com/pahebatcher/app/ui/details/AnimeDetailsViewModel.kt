@@ -18,6 +18,7 @@ import com.pahebatcher.app.domain.download.ResolveAheadGate
 import com.pahebatcher.app.domain.download.ResolvedEpisodeSubmission
 import com.pahebatcher.app.domain.model.AppContext
 import com.pahebatcher.app.domain.model.AnimeInfo
+import com.pahebatcher.app.domain.model.AnimeStatus
 import com.pahebatcher.app.domain.model.AudioProbeResult
 import com.pahebatcher.app.domain.model.AudioProbeState
 import com.pahebatcher.app.domain.model.EpisodeInfo
@@ -173,6 +174,30 @@ data class AnimeDetailsUiState(
     val scanProgress: ScanProgress? = null,
     /** Resolved anime title; `null` until the first completed scan. */
     val title: String? = null,
+
+    // --- R-1/R-2/R-3: anime artwork & metadata (audit P1 rows) ---
+
+    /**
+     * R-1 — the hero poster URL: the EXACT session's parsed search row,
+     * persisted through the scan cache so a cache hit keeps it. `null` renders
+     * the monogram (never a constructed URL — DECISIONS 44).
+     */
+    val posterUrl: String? = null,
+    /**
+     * R-2 — the source's own airing status for this session; `null` when the
+     * search row carried none or its value is unrecognized (never inferred
+     * from episode counts, never rendered as "Unknown").
+     */
+    val status: AnimeStatus? = null,
+    /**
+     * R-3 — the anime page's description, read from HTML the scan already
+     * fetches (zero extra requests). `null` means NO synopsis renders in the
+     * hero — there is no placeholder text and no error line for it
+     * (AGENTS §5); loading/error of this field is independent of the episode
+     * scan because the hero simply shows nothing until real text exists.
+     */
+    val synopsis: String? = null,
+
     /** Real, deduplicated episodes (number, audio) in repository order. */
     val episodes: List<EpisodeInfo> = emptyList(),
     /** Non-null only when the scan genuinely failed. */
@@ -1053,6 +1078,11 @@ class AnimeDetailsViewModel(
                     session = session,
                     loading = false,
                     title = opened.title,
+                    // R-1/R-2/R-3 — artwork & metadata from the SAME scan
+                    // result (or its persisted cache row on a cache hit).
+                    posterUrl = opened.posterUrl,
+                    status = opened.status,
+                    synopsis = opened.synopsis,
                     episodes = opened.episodes,
                     offline = offlineNow,
                     selectedAudio = initialAudioContext(options),

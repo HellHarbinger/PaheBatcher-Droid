@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -194,5 +195,187 @@ class ScanCacheRepositoryTest {
 
         val result = repository.getCachedScan("session1", cacheTtlMinutes = 60)
         assertNull(result)
+    }
+
+    // -----------------------------------------------------------------------
+    // R-1/R-2/R-3 — artwork & metadata inside the EXISTING payload
+    // (DECISIONS 175: no Room schema change, no migration)
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `poster status and synopsis round-trip through the payload`() = runBlocking {
+        val anime = AnimeInfo(
+            session = "session1",
+            title = "Test Anime",
+            host = "animepahe.com",
+            episodes = listOf(EpisodeInfo(1f, "ep1", "Ep 1", "Sub", "jpn", "url1")),
+            posterUrl = "https://i.animepahe.pw/uploads/posters/93a/abc.webp",
+            status = com.pahebatcher.app.domain.model.AnimeStatus.FINISHED_AIRING,
+            synopsis = "A young ninja's journey.",
+        )
+
+        repository.saveScanCache(anime, cacheTtlMinutes = 60)
+        val read = repository.getCachedScan("session1", cacheTtlMinutes = 60)
+
+        assertEquals(
+            "https://i.animepahe.pw/uploads/posters/93a/abc.webp",
+            read?.posterUrl,
+        )
+        assertEquals(
+            com.pahebatcher.app.domain.model.AnimeStatus.FINISHED_AIRING,
+            read?.status,
+        )
+        assertEquals("A young ninja's journey.", read?.synopsis)
+        assertEquals("the episode list still round-trips", 1, read?.episodes?.size)
+    }
+
+    @Test
+    fun `a legacy payload without metadata keys reads back as null everywhere`() = runBlocking {
+        // Exactly what a row written BEFORE this milestone contains: episodes
+        // only — no poster_url/status/synopsis keys at all.
+        val entity = ScanCacheEntity(
+            session = "legacy",
+            title = "Legacy Anime",
+            host = "animepahe.com",
+            totalEpisodes = 1,
+            episodesJson = """
+                {"episodes": [{"number":1.0,"session":"ep1","title":"Ep 1","fansub":"Sub","audio":"jpn","play_url":"u"}]}
+            """.trimIndent(),
+            cachedAt = System.currentTimeMillis(),
+            cacheTtlMinutes = 60,
+        )
+        scanCacheDao.upsert(entity)
+
+        val read = repository.getCachedScan("legacy", cacheTtlMinutes = 60)
+
+        assertNotNull("the legacy row itself still loads", read)
+        assertNull("legacy poster", read?.posterUrl)
+        assertNull("legacy status", read?.status)
+        assertNull("legacy synopsis", read?.synopsis)
+    }
+
+    @Test
+    fun `absent metadata fields are simply not written to the payload`() = runBlocking {
+        val anime = AnimeInfo(
+            session = "session1",
+            title = "Bare Anime",
+            host = "animepahe.com",
+            episodes = listOf(EpisodeInfo(1f, "ep1", "Ep 1", "Sub", "jpn", "url1")),
+        )
+
+        repository.saveScanCache(anime, cacheTtlMinutes = 60)
+        val payload = scanCacheDao.getBySession("session1")?.episodesJson ?: ""
+
+        assertTrue("no poster key for a poster-less anime", !payload.contains("poster_url"))
+        assertTrue("no status key for an unknown status", !payload.contains("\"status\""))
+        assertTrue("no synopsis key for a synopsis-less anime", !payload.contains("synopsis"))
+    }
+
+    // A1 — the release `snapshot` frame rides the EXISTING episode payload.
+
+    @Test
+    fun `episode snapshot round-trips through the payload`() = runBlocking {
+        val anime = AnimeInfo(
+            session = "session1",
+            title = "Test Anime",
+            host = "animepahe.com",
+            episodes = listOf(
+                EpisodeInfo(
+                    1f, "ep1", "Ep 1", "Sub", "jpn", "url1",
+                    snapshot = "https://i.animepahe.pw/uploads/snapshots/93a/abc.sm.webp",
+                ),
+                EpisodeInfo(2f, "ep2", "Ep 2", "Sub", "jpn", "url2"),
+            ),
+        )
+
+        repository.saveScanCache(anime, cacheTtlMinutes = 60)
+        val read = repository.getCachedScan("session1", cacheTtlMinutes = 60)
+
+        assertEquals(
+            "https://i.animepahe.pw/uploads/snapshots/93a/abc.sm.webp",
+            read?.episodes?.get(0)?.snapshot,
+        )
+        assertNull(
+            "an episode without artwork round-trips as null (numbered fallback)",
+            read?.episodes?.get(1)?.snapshot,
+        )
+    }
+
+    @Test
+    fun `a legacy payload without a snapshot key reads back as null`() = runBlocking {
+        // Exactly what a row written BEFORE the artwork milestone contains.
+        val entity = ScanCacheEntity(
+            session = "legacy-snap",
+            title = "Legacy Anime",
+            host = "animepahe.com",
+            totalEpisodes = 1,
+            episodesJson = """
+                {"episodes": [{"number":1.0,"session":"ep1","title":"Ep 1","fansub":"Sub","audio":"jpn","play_url":"u"}]}
+            """.trimIndent(),
+            cachedAt = System.currentTimeMillis(),
+            cacheTtlMinutes = 60,
+        )
+        scanCacheDao.upsert(entity)
+
+        val read = repository.getCachedScan("legacy-snap", cacheTtlMinutes = 60)
+
+        assertNotNull("the legacy row itself still loads", read)
+        assertNull("legacy snapshot", read?.episodes?.get(0)?.snapshot)
+    }
+
+    @Test
+    fun `absent snapshot is simply not written to the payload`() = runBlocking {
+        val anime = AnimeInfo(
+            session = "session1",
+            title = "Bare Anime",
+            host = "animepahe.com",
+            episodes = listOf(EpisodeInfo(1f, "ep1", "Ep 1", "Sub", "jpn", "url1")),
+        )
+
+        repository.saveScanCache(anime, cacheTtlMinutes = 60)
+        val payload = scanCacheDao.getBySession("session1")?.episodesJson ?: ""
+
+        assertTrue("no snapshot key for an artwork-less episode", !payload.contains("snapshot"))
+    }
+
+    @Test
+    fun `an unrecognized persisted status name degrades to no status`() = runBlocking {
+        // A payload written by a FUTURE build (or hand-edited) with a status
+        // this build does not know must render nothing — never a wrong claim.
+        val entity = ScanCacheEntity(
+            session = "future",
+            title = "Future Anime",
+            host = "animepahe.com",
+            totalEpisodes = 1,
+            episodesJson = """
+                {"episodes": [], "status": "HIATUS_FOREVER"}
+            """.trimIndent(),
+            cachedAt = System.currentTimeMillis(),
+            cacheTtlMinutes = 60,
+        )
+        scanCacheDao.upsert(entity)
+
+        val read = repository.getCachedScan("future", cacheTtlMinutes = 60)
+
+        assertNotNull(read)
+        assertNull("unknown status → no status", read?.status)
+    }
+
+    @Test
+    fun `blank poster and synopsis persist as absent, not as empty strings`() = runBlocking {
+        val anime = AnimeInfo(
+            session = "session1",
+            title = "Blank Meta",
+            host = "animepahe.com",
+            episodes = emptyList(),
+            posterUrl = "   ",
+            synopsis = "",
+        )
+
+        repository.saveScanCache(anime, cacheTtlMinutes = 60)
+        val read = repository.getCachedScan("session1", cacheTtlMinutes = 60)
+
+        assertNull("blank poster reads as null", read?.posterUrl)
+        assertNull("blank synopsis reads as null", read?.synopsis)
     }
 }

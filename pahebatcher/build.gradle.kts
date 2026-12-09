@@ -365,6 +365,10 @@ dependencies {
     // OkHttp (Phase 5 validation)
     implementation(libs.okhttp)
 
+    // Coil image loading (DECISIONS 174 — R-1 posters; compose + OkHttp fetcher)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+
     // FFmpegKit (Phase 9 — MP4 assembly candidate, validation only)
     implementation(libs.ffmpegkit.full)
     // Required runtime dependency not declared by ffmpeg-kit-full POM (Maven Central packaging bug)

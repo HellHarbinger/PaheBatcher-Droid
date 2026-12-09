@@ -48,13 +48,15 @@ import com.pahebatcher.app.data.local.entity.WatchlistEntity
 import com.pahebatcher.app.domain.watchlist.WatchlistCheckResult
 import com.pahebatcher.app.domain.watchlist.WatchlistCheckStatus
 import com.pahebatcher.app.ui.common.OfflineBanner
-import com.pahebatcher.app.ui.common.PosterThumb
+import com.pahebatcher.app.ui.common.PosterImage
 import com.pahebatcher.app.ui.common.StitchButton
 import com.pahebatcher.app.ui.common.StitchCard
 import com.pahebatcher.app.ui.common.StitchShape
 import com.pahebatcher.app.ui.common.StitchSpacing
 import com.pahebatcher.app.ui.common.StitchTopBar
 import com.pahebatcher.app.ui.common.SweepTrack
+import com.pahebatcher.app.ui.mapper.PosterLoadStatus
+import com.pahebatcher.app.ui.mapper.PosterMapper
 import com.pahebatcher.app.ui.preview.PreviewScaffold
 import com.pahebatcher.app.ui.preview.previewWatchlistEmptyState
 import com.pahebatcher.app.ui.preview.previewWatchlistPopulatedState
@@ -290,6 +292,8 @@ fun WatchlistScreen(
                     WatchlistRow(
                         entry = entry,
                         result = uiState.results[entry.sessionId],
+                        // R-1: joined from the scan cache by session; null → monogram.
+                        posterUrl = uiState.posterUrls[entry.animeSession],
                         checking = uiState.checking,
                         running = uiState.runningSessionId == entry.sessionId,
                         // 108.2: EVERY entry — no status gating — but the
@@ -380,15 +384,19 @@ private fun CheckNowChip(enabled: Boolean, onClick: () -> Unit) {
  * run is on (real progress, not an animation).
  *
  * Card = mockup `surface-2 border-divider rounded-md pl-md pr-xs py-md`: poster
- * monogram slot 56x80, `title-sm` line, honest result line (NEW_EPISODES in the
- * success telemetry style, up-to-date secondary, failures error), the relative
- * last-checked line, and the 48dp chevron → details. Relink/Remove stay below
- * the hairline — the mockup omits them, but every `wl` verb must stay reachable.
+ * slot 56x80 (R-1: the scan cache's parsed URL through [PosterImage], honest
+ * monogram when the anime was never scanned or carried none), `title-sm` line,
+ * the compact R-4 preference line (`1080p · JPN`, only when something real
+ * renders), honest result line (NEW_EPISODES in the success telemetry style,
+ * up-to-date secondary, failures error), the relative last-checked line, and
+ * the 48dp chevron → details. Relink/Remove stay below the hairline — the
+ * mockup omits them, but every `wl` verb must stay reachable.
  */
 @Composable
 private fun WatchlistRow(
     entry: WatchlistEntity,
     result: WatchlistCheckResult?,
+    posterUrl: String?,
     checking: Boolean,
     running: Boolean,
     relinkEnabled: Boolean,
@@ -412,7 +420,12 @@ private fun WatchlistRow(
         ),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PosterThumb(title = title, width = 56.dp, height = 80.dp)
+            PosterImage(
+                poster = PosterMapper.map(posterUrl, title, PosterLoadStatus.NONE),
+                title = title,
+                width = 56.dp,
+                height = 80.dp,
+            )
             Spacer(modifier = Modifier.width(StitchSpacing.lg))
             Column(
                 modifier = Modifier.weight(1f),
@@ -424,6 +437,18 @@ private fun WatchlistRow(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                 )
+                // R-4: the persisted quality/audio preference as one compact
+                // line — absent entirely when there is nothing to say.
+                val preferences = preferenceLine(entry.quality, entry.audioLang)
+                if (preferences != null) {
+                    Text(
+                        text = preferences,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("watchlist_row_preferences"),
+                    )
+                }
                 result?.let { value ->
                     val failed = value.status != WatchlistCheckStatus.UP_TO_DATE &&
                         value.status != WatchlistCheckStatus.NEW_EPISODES
@@ -588,6 +613,22 @@ private fun RelinkDialog(
                                 selected = index == state.selectedIndex,
                                 onClick = null,
                             )
+                            // R-1: the candidate's own parsed poster when the
+                            // search row carried one; monogram otherwise. Kept
+                            // small (40×56) so the dialog's dense candidate
+                            // list keeps its geometry.
+                            PosterImage(
+                                poster = PosterMapper.map(
+                                    candidate.posterUrl,
+                                    candidate.title,
+                                    PosterLoadStatus.NONE,
+                                ),
+                                title = candidate.title,
+                                width = 40.dp,
+                                height = 56.dp,
+                                monogramStyle = MaterialTheme.typography.labelLarge,
+                            )
+                            Spacer(modifier = Modifier.width(StitchSpacing.sm))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = candidate.title,
@@ -703,6 +744,33 @@ private fun formatCheckedAt(epochMillis: Long): String {
         delta < 86_400_000L -> "${delta / 3_600_000L}h ago"
         else -> "${delta / 86_400_000L}d ago"
     }
+}
+
+/**
+ * R-4 — the entry's persisted download preferences as ONE compact telemetry
+ * line: `"1080p · JPN"`.
+ *
+ * Honesty rules:
+ * * `quality <= 0` (unset/unknown) contributes NOTHING — never `"0p"`;
+ * * [WatchlistEntity.AUDIO_ANY] and blank audio contribute nothing (the
+ *   default "any" preference has no useful rendering);
+ * * an audio code renders uppercased, matching the established code style of
+ *   Sessions (`jpn` → `JPN`);
+ * * when NEITHER part survives, the whole line is `null` — the row renders no
+ *   preference line at all rather than a stray `"·"` or an empty Text
+ *   (AGENTS §5, no placeholder).
+ *
+ * Pure function so §36 tests can cover every branch directly.
+ */
+internal fun preferenceLine(quality: Int, audioLang: String): String? {
+    val parts = buildList {
+        if (quality > 0) add("${quality}p")
+        val audio = audioLang.trim()
+        if (audio.isNotEmpty() && !audio.equals(WatchlistEntity.AUDIO_ANY, ignoreCase = true)) {
+            add(audio.uppercase())
+        }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 // ---------------------------------------------------------------------------
